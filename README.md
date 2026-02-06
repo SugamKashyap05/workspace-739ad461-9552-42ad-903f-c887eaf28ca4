@@ -1,5 +1,8 @@
 # 🚀 Welcome to Z.ai Code Scaffold
 
+
+![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/SugamKashyap05/workspace-739ad461-9552-42ad-903f-c887eaf28ca4?utm_source=oss&utm_medium=github&utm_campaign=SugamKashyap05%2Fworkspace-739ad461-9552-42ad-903f-c887eaf28ca4&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
+
 A modern, production-ready web application scaffold powered by cutting-edge technologies, designed to accelerate your development with [Z.ai](https://chat.z.ai)'s AI-powered coding assistance.
 
 ## ✨ Technology Stack

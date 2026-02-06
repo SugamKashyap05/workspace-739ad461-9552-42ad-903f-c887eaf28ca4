@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 
 export async function DELETE(req: Request) {
     try {
@@ -26,7 +28,7 @@ export async function DELETE(req: Request) {
 export async function PATCH(req: Request) {
     try {
         const body = await req.json();
-        const { id, role } = body; // Assuming 'id' is the userId and 'role' is the new role
+        const { id, role } = body;
         const session = await getServerSession(authOptions);
 
         if (!session || !session.user || session.user.role !== "ADMIN") { // Basic admin check

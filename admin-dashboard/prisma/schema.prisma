@@ -48,6 +48,7 @@ model User {
   sessions      Session[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  role          String    @default("USER") // "USER" or "ADMIN"
 }
 
 model VerificationToken {
