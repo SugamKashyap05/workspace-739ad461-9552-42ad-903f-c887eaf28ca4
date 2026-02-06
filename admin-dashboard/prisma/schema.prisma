@@ -1,0 +1,143 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Account {
+  id                 String  @id @default(cuid())
+  userId             String
+  type               String
+  provider           String
+  providerAccountId  String
+  refresh_token      String?
+  access_token       String?
+  expires_at         Int?
+  token_type         String?
+  scope              String?
+  id_token           String?
+  session_state      String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?   // For credentials provider
+  accounts      Account[]
+  sessions      Session[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  content   String?
+  published Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Favorite {
+  id             String   @id @default(cuid())
+  userId         String
+  channelId      String
+  channelName    String
+  channelUrl     String
+  channelLogo    String?
+  channelCountry String?
+  channelSource  String   @default("iptv-org") // "iptv-org", "free-tv", "world-iptv"
+  createdAt      DateTime @default(now())
+
+  @@unique([userId, channelId, channelSource])
+}
+
+model WatchHistory {
+  id             String   @id @default(cuid())
+  userId         String
+  channelId      String
+  channelName    String
+  channelUrl     String
+  channelLogo    String?
+  channelCountry String?
+  channelSource  String   @default("iptv-org")
+  watchedAt      DateTime @default(now())
+}
+
+model ChannelFeedback {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  channelName String
+  channelUrl  String
+  channelSource String   @default("iptv-org")
+  issueType   String   // "broken", "low_quality", "wrong_content", "other"
+  description String?
+  createdAt   DateTime @default(now())
+}
+
+model ChannelStats {
+  id              String   @id @default(cuid())
+  channelId       String
+  channelName     String
+  channelSource   String   @default("iptv-org")
+  viewCount       Int      @default(0)
+  favoriteCount   Int      @default(0)
+  brokenCount    Int      @default(0) // Number of broken reports
+  lastWatched     DateTime?
+  lastBrokenReport DateTime?
+  reliabilityScore Float    @default(100.0) // 0-100 based on feedback
+  updatedAt       DateTime @updatedAt
+
+  @@unique([channelId, channelSource])
+}
+
+model ChannelAlternative {
+  id              String   @id @default(cuid())
+  primaryChannelId  String   // ID of the original channel
+  channelId        String   // ID of the alternative channel
+  channelName      String
+  channelUrl       String
+  channelSource    String
+  channelLogo      String?
+  country          String?
+  createdAt        DateTime @default(now())
+}
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     String
+  message   String
+  timestamp DateTime @default(now())
+  source    String   // "main" | "admin"
+}
