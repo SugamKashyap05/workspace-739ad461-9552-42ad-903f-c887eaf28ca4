@@ -1,6 +1,88 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchChannels, getSourceName } from '@/lib/iptv-sources';
-import { IPTVSource } from '@/lib/iptv-sources/types';
+import { ExtendedChannel, IPTVSource } from '@/lib/iptv-sources/types';
+import { db } from '@/lib/db';
+import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
+import { isSelectableIPTVSource } from '@/lib/iptv-sources/source-policy';
+
+async function attachChannelState(channels: ExtendedChannel[]): Promise<ExtendedChannel[]> {
+  if (channels.length === 0) {
+    return channels;
+  }
+
+  const channelIds = [...new Set(channels.map((channel) => channel.id))];
+  const sources = [...new Set(channels.map((channel) => channel.source))];
+
+  const stats = await db.channelStats.findMany({
+    where: {
+      channelId: {
+        in: channelIds,
+      },
+      channelSource: {
+        in: sources,
+      },
+    },
+    select: {
+      channelId: true,
+      channelSource: true,
+      reliabilityScore: true,
+      brokenCount: true,
+    },
+  });
+  const health = await db.channelHealth.findMany({
+    where: {
+      channelId: {
+        in: channelIds,
+      },
+      channelSource: {
+        in: sources,
+      },
+    },
+    select: {
+      channelId: true,
+      channelSource: true,
+      lastStatus: true,
+      lastErrorType: true,
+      isSoftDisabled: true,
+      lastProbeAt: true,
+    },
+  });
+
+  const statsMap = new Map(
+    stats.map((stat) => [
+      `${stat.channelId}:${stat.channelSource}`,
+      {
+        reliabilityScore: stat.reliabilityScore,
+        brokenCount: stat.brokenCount,
+      },
+    ])
+  );
+  const healthMap = new Map(
+    health.map((item) => [
+      `${item.channelId}:${item.channelSource}`,
+      {
+        healthStatus: item.lastStatus,
+        healthErrorType: item.lastErrorType,
+        isSoftDisabled: item.isSoftDisabled,
+        lastProbeAt: item.lastProbeAt,
+      },
+    ])
+  );
+
+  return channels.map((channel) => {
+    const channelStats = statsMap.get(`${channel.id}:${channel.source}`);
+    const channelHealth = healthMap.get(`${channel.id}:${channel.source}`);
+
+    return {
+      ...channel,
+      ...(channelStats ? {
+        reliabilityScore: channelStats.reliabilityScore,
+        brokenReports: channelStats.brokenCount,
+      } : {}),
+      ...(channelHealth || {}),
+    };
+  });
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,15 +93,20 @@ export async function GET(req: NextRequest) {
     const limit = parseInt(searchParams.get('limit') || '1000');
     const skipBroken = searchParams.get('skipBroken') !== 'false'; // Default to skip broken channels
 
+    if (!isSelectableIPTVSource(source)) {
+      return NextResponse.json({ error: 'Unsupported IPTV source' }, { status: 400 });
+    }
+
     // Fetch channels from selected source(s)
     const playlist = await fetchChannels(source, country, category);
+    const channelsWithStats = await attachChannelState(playlist.channels);
 
     // Optionally filter out broken channels
-    let filteredChannels = playlist.channels;
+    let filteredChannels = channelsWithStats;
     if (skipBroken) {
-      filteredChannels = playlist.channels.filter(ch => {
+      filteredChannels = channelsWithStats.filter(ch => {
         const score = ch.reliabilityScore || 100;
-        return score > 50; // Only show channels with > 50% reliability
+        return score >= RELIABILITY_THRESHOLD && !ch.isSoftDisabled;
       });
     }
 

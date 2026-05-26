@@ -1,6 +1,6 @@
 // Native fetch is available in modern Node.js and Next.js environments
 
-const BASE_URL = 'http://localhost:3000/api';
+const BASE_URL = 'http://localhost:1919/api';
 const USER_ID = 'api-test-user-' + Date.now();
 
 async function runScenario() {

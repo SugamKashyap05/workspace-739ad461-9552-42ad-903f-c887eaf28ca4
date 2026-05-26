@@ -100,7 +100,8 @@ model WatchHistory {
 
 model ChannelFeedback {
   id          String   @id @default(cuid())
-  userId      String
+  userId      String?
+  reporterType String   @default("USER_MANUAL") // "USER_MANUAL" | "SYSTEM_AUTO"
   channelId   String
   channelName String
   channelUrl  String
@@ -124,6 +125,31 @@ model ChannelStats {
   updatedAt       DateTime @updatedAt
 
   @@unique([channelId, channelSource])
+}
+
+model ChannelHealth {
+  id                  String   @id @default(cuid())
+  channelId           String
+  channelName         String?
+  channelSource       String
+  lastProbeAt         DateTime?
+  lastStatus          String   @default("unknown") // "healthy" | "failed" | "unverified" | "unknown"
+  lastErrorType       String?
+  httpStatus          Int?
+  consecutiveFailures Int      @default(0)
+  isSoftDisabled      Boolean  @default(false)
+  checkedUrl          String?
+  resolvedUrl         String?
+  updatedAt           DateTime @updatedAt
+
+  @@unique([channelId, channelSource])
+}
+
+model SystemLock {
+  key       String   @id
+  lockedAt DateTime
+  owner     String?
+  updatedAt DateTime @updatedAt
 }
 
 model ChannelAlternative {

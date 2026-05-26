@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { feedbackSchema } from '@/lib/validations';
+import { isKnownWritableChannel, recordBrokenReport } from '@/lib/channel-stats-service';
 
 // Submit channel feedback
 export async function POST(req: NextRequest) {
@@ -26,22 +27,31 @@ export async function POST(req: NextRequest) {
 
     const { channelId, channelName, channelUrl, channelSource, issueType, description } = validation.data;
 
-    const feedback = await db.channelFeedback.create({
-      data: {
-        userId,
-        channelId,
-        channelName,
-        channelUrl,
-        channelSource: channelSource || 'iptv-org',
-        issueType,
-        description,
-      },
+    const normalizedSource = channelSource || 'iptv-org';
+    const known = await isKnownWritableChannel({
+      channelId,
+      channelName,
+      channelUrl,
+      channelSource: normalizedSource,
     });
 
-    // Update channel reliability if issue is "broken"
-    if (issueType === 'broken') {
-      await updateChannelReliability(channelId, channelName, channelUrl, channelSource || 'iptv-org', 'broken');
+    if (!known) {
+      return NextResponse.json(
+        { error: 'Unknown channel. Feedback is only accepted for configured sources.' },
+        { status: 400 }
+      );
     }
+
+    const { feedback } = await recordBrokenReport({
+      userId,
+      reporterType: 'USER_MANUAL',
+      channelId,
+      channelName,
+      channelUrl,
+      channelSource: normalizedSource,
+      issueType,
+      description,
+    });
 
     return NextResponse.json(feedback);
   } catch (error) {
@@ -79,76 +89,3 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// Helper function to update channel reliability
-async function updateChannelReliability(
-  channelId: string,
-  channelName: string,
-  channelUrl: string,
-  channelSource: string,
-  issue: string
-) {
-  try {
-    const existing = await db.channelStats.findUnique({
-      where: {
-        channelId_channelSource: {
-          channelId,
-          channelSource: channelSource,
-        },
-      },
-    });
-
-    if (existing) {
-      const newBrokenCount = issue === 'broken'
-        ? existing.brokenCount + 1
-        : existing.brokenCount;
-
-      const newScore = calculateReliabilityScore(
-        existing.viewCount,
-        newBrokenCount,
-        existing.favoriteCount
-      );
-
-      await db.channelStats.update({
-        where: { id: existing.id },
-        data: {
-          brokenCount: newBrokenCount,
-          reliabilityScore: newScore,
-          lastBrokenReport: issue === 'broken' ? new Date() : existing.lastBrokenReport,
-        },
-      });
-    } else {
-      const newScore = calculateReliabilityScore(0, issue === 'broken' ? 1 : 0, 0);
-
-      await db.channelStats.create({
-        data: {
-          channelId,
-          channelName,
-          channelSource,
-          viewCount: 0,
-          favoriteCount: 0,
-          brokenCount: issue === 'broken' ? 1 : 0,
-          reliabilityScore: newScore,
-          lastBrokenReport: issue === 'broken' ? new Date() : null,
-        },
-      });
-    }
-  } catch (error) {
-    console.error('Error updating reliability:', error);
-  }
-}
-
-// Calculate reliability score
-function calculateReliabilityScore(
-  viewCount: number,
-  brokenCount: number,
-  favoriteCount: number
-): number {
-  let score = 100;
-  const brokenPenalty = Math.min(brokenCount * 20, 80);
-  score -= brokenPenalty;
-  const viewBonus = Math.min(Math.floor(viewCount / 10), 10);
-  score += viewBonus;
-  const favoriteBonus = Math.min(favoriteCount * 2, 10);
-  score += favoriteBonus;
-  return Math.max(0, Math.min(100, score));
-}

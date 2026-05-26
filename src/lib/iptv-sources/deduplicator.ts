@@ -7,7 +7,8 @@ interface ChannelSignature {
 
 /**
  * Deduplicate channels from multiple sources
- * Priority: iptv-org > free-tv > world-iptv
+ * Priority: iptv-org > free-tv > legal-plus.
+ * world-iptv is a sealed legacy value only and should not be used for new runtime data.
  */
 export function deduplicateChannels(
   playlists: ExtendedChannel[]
@@ -38,11 +39,12 @@ export function deduplicateChannels(
 
   signatures.forEach((group) => {
     // Sort by source priority
-    const priorityOrder: Record<string, number> = {
-      'iptv-org': 1,
-      'free-tv': 2,
-      'world-iptv': 3,
-    };
+      const priorityOrder: Record<string, number> = {
+        'iptv-org': 1,
+        'free-tv': 2,
+        'legal-plus': 3,
+        'world-iptv': 99,
+      };
 
     group.channels.sort((a, b) => {
       const priorityA = priorityOrder[a.source] || 4;

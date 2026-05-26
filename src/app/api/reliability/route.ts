@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
+import { isKnownWritableChannel, recordBrokenReport } from '@/lib/channel-stats-service';
+import { getClientIp, checkReliabilityRateLimit } from '@/lib/rate-limit';
+import { reliabilityReportSchema } from '@/lib/validations';
 
 // Get reliability data for a channel
 export async function GET(req: NextRequest) {
@@ -40,7 +44,7 @@ export async function GET(req: NextRequest) {
       brokenCount: stats.brokenCount,
       lastBrokenReport: stats.lastBrokenReport,
       recentReports: [], // In the future, this could fetch from ChannelFeedback table
-      isReliable: stats.reliabilityScore > 60,
+      isReliable: stats.reliabilityScore >= RELIABILITY_THRESHOLD,
     });
   } catch (error) {
     console.error('Error fetching reliability:', error);
@@ -54,50 +58,51 @@ export async function GET(req: NextRequest) {
 // Update channel reliability (called from frontend on playback issues)
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { channelId, channelName, channelUrl, channelSource, issue } = body;
+    const validation = reliabilityReportSchema.safeParse(await req.json());
 
-    if (!channelId || !channelName || !channelUrl || !channelSource) {
+    if (!validation.success) {
       return NextResponse.json(
-        { error: 'Missing required fields' },
+        { error: 'Invalid request data', details: validation.error.format() },
         { status: 400 }
       );
     }
 
-    // Logic for updating stats based on issue
-    const stats = await db.channelStats.upsert({
-      where: {
-        channelId_channelSource: {
-          channelId,
-          channelSource,
-        },
-      },
-      update: {
-        brokenCount: issue === 'broken' ? { increment: 1 } : undefined,
-        lastBrokenReport: issue === 'broken' ? new Date() : undefined,
-        // Reliability score update logic could be more complex, but for now we'll just track counts
-      },
-      create: {
-        channelId,
-        channelName,
-        channelSource,
-        brokenCount: issue === 'broken' ? 1 : 0,
-        lastBrokenReport: issue === 'broken' ? new Date() : null,
-        reliabilityScore: issue === 'broken' ? 80 : 100,
-      },
+    const { channelId, channelName, channelUrl, channelSource, issue } = validation.data;
+    const rateLimit = checkReliabilityRateLimit(getClientIp(req), channelId, channelSource);
+
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Too many reliability reports. Please try again later.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rateLimit.retryAfter) },
+        }
+      );
+    }
+
+    const known = await isKnownWritableChannel({
+      channelId,
+      channelName,
+      channelUrl,
+      channelSource,
     });
 
-    // Optionally create a formal feedback entry
-    await db.channelFeedback.create({
-      data: {
-        userId: 'demo-user', // Current implementation uses dummy user
+    if (!known) {
+      return NextResponse.json(
+        { error: 'Unknown channel. Reliability reports are only accepted for configured sources.' },
+        { status: 400 }
+      );
+    }
+
+    const { stats } = await recordBrokenReport({
         channelId,
         channelName,
         channelUrl,
         channelSource,
-        issueType: issue,
-        description: 'Automatic report from player',
-      }
+      issueType: issue,
+      reporterType: 'SYSTEM_AUTO',
+      userId: null,
+      description: 'Automatic report from player',
     });
 
     return NextResponse.json({ success: true, stats });

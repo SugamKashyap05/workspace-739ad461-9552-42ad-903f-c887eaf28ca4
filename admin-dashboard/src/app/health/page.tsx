@@ -1,21 +1,25 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Activity, AlertTriangle, Cpu, Globe } from "lucide-react";
+import { Activity, Cpu, Globe } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
-export default function HealthPage() {
-    const [history, setHistory] = useState<any[]>([]);
-    const [current, setCurrent] = useState<any>(null);
+function createInitialHistory() {
+    return Array.from({ length: 20 }, (_, i) => ({
+        time: new Date(Date.now() - (20 - i) * 2000).toLocaleTimeString([], {
+            hour12: false,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+        }),
+        cpu: 0,
+        mem: 0,
+    }));
+}
 
-    // Initial fill for graph if empty
-    useEffect(() => {
-        setHistory(Array.from({ length: 20 }, (_, i) => ({
-            time: `${new Date(Date.now() - (20 - i) * 2000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}`,
-            cpu: 0,
-            mem: 0
-        })));
-    }, []);
+export default function HealthPage() {
+    const [history, setHistory] = useState<any[]>(() => createInitialHistory());
+    const [current, setCurrent] = useState<any>(null);
 
     useEffect(() => {
         const fetchStats = async () => {

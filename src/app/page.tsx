@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import Hls from 'hls.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { UserMenu } from '@/components/auth/UserMenu';
+import { useHlsPlayer } from '@/hooks/use-hls-player';
+import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
 import { useSession } from 'next-auth/react';
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -35,10 +38,11 @@ import {
   ZapOff,
   CheckCircle,
 } from 'lucide-react';
+import type { IPTVSource } from '@/lib/iptv-sources/types';
 
 type TabValue = 'all' | 'favorites' | 'history' | 'trending';
 type QualityValue = 'auto' | '360p' | '480p' | '720p' | '1080p';
-type SourceValue = 'iptv-org' | 'free-tv' | 'world-iptv' | 'all';
+type SelectorSourceValue = 'iptv-org' | 'free-tv' | 'legal-plus' | 'all';
 
 interface ExtendedChannel {
   id: string;
@@ -48,14 +52,46 @@ interface ExtendedChannel {
   category?: string;
   language?: string;
   country?: string;
-  source: SourceValue;
+  source: IPTVSource;
   reliabilityScore?: number;
   brokenReports?: number;
+  healthStatus?: string;
+  healthErrorType?: string | null;
+  isSoftDisabled?: boolean;
+  lastProbeAt?: string | Date | null;
   alternatives?: ExtendedChannel[];
   tvgId?: string;
 }
 
+interface StreamAttempt {
+  channelId: string;
+  channelName: string;
+  url: string;
+  source: IPTVSource;
+}
+
 import { EPGProgram } from '@/types/iptv';
+
+const MAX_NETWORK_RECOVERY_ATTEMPTS = 2;
+
+function resolveStreamAttempt(channel: ExtendedChannel, streamIndex: number): StreamAttempt {
+  if (streamIndex > 0 && channel.alternatives?.[streamIndex - 1]) {
+    const alternative = channel.alternatives[streamIndex - 1];
+    return {
+      channelId: alternative.id,
+      channelName: alternative.name,
+      url: alternative.url,
+      source: alternative.source,
+    };
+  }
+
+  return {
+    channelId: channel.id,
+    channelName: channel.name,
+    url: channel.url,
+    source: channel.source,
+  };
+}
 
 export default function IPTVPlayer() {
   const [playlist, setPlaylist] = useState<any>(null);
@@ -63,7 +99,7 @@ export default function IPTVPlayer() {
   const [filteredChannels, setFilteredChannels] = useState<ExtendedChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSource, setSelectedSource] = useState<SourceValue>('iptv-org');
+  const [selectedSource, setSelectedSource] = useState<SelectorSourceValue>('iptv-org');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedCountry, setSelectedCountry] = useState<string>('us');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all');
@@ -86,6 +122,7 @@ export default function IPTVPlayer() {
   const [isLowLatency, setIsLowLatency] = useState(false);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [activeStreamAttempt, setActiveStreamAttempt] = useState<StreamAttempt | null>(null);
 
   const { toast } = useToast();
   const { data: session } = useSession();
@@ -101,7 +138,25 @@ export default function IPTVPlayer() {
   const [isMounted, setIsMounted] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const playbackSessionIdRef = useRef(0);
+  const trackedPlaybackSessionIdRef = useRef<number | null>(null);
+  const lastSelectedChannelKeyRef = useRef<string | null>(null);
+  const currentStreamAttempt = useMemo(
+    () => selectedChannel ? resolveStreamAttempt(selectedChannel, currentStreamIndex) : null,
+    [selectedChannel, currentStreamIndex]
+  );
+  const { hlsRef } = useHlsPlayer({
+    videoRef,
+    streamAttempt: currentStreamAttempt,
+    selectedQuality,
+    isLowLatency,
+    maxNetworkRecoveryAttempts: MAX_NETWORK_RECOVERY_ATTEMPTS,
+    onAutoplayBlocked: setIsAutoplayBlocked,
+    onPlaybackMessage: setPlaybackError,
+    onDvrWindowChange: setDvrWindow,
+    onLiveChange: setIsLive,
+    onPlaybackError: (message, attempt) => handlePlaybackError(message, attempt as StreamAttempt),
+  });
 
   useEffect(() => {
     setIsMounted(true);
@@ -184,9 +239,29 @@ export default function IPTVPlayer() {
     if (selectedChannel) {
       setCurrentStreamIndex(0);
       setIsRetrying(false);
-      fetchChannelReliability(selectedChannel);
+      const channelKey = `${selectedChannel.id}:${selectedChannel.source}`;
+      if (lastSelectedChannelKeyRef.current !== channelKey) {
+        playbackSessionIdRef.current += 1;
+        trackedPlaybackSessionIdRef.current = null;
+        lastSelectedChannelKeyRef.current = channelKey;
+      }
+      setActiveStreamAttempt(resolveStreamAttempt(selectedChannel, 0));
+    } else {
+      setActiveStreamAttempt(null);
     }
   }, [selectedChannel]);
+
+  useEffect(() => {
+    setActiveStreamAttempt(currentStreamAttempt);
+  }, [currentStreamAttempt]);
+
+  useEffect(() => {
+    if (activeStreamAttempt) {
+      fetchChannelReliability(activeStreamAttempt);
+    } else {
+      setChannelReliability(null);
+    }
+  }, [activeStreamAttempt]);
 
   // Update filtered channels when filters change
   useEffect(() => {
@@ -221,7 +296,7 @@ export default function IPTVPlayer() {
       if (!showBroken) {
         filtered = filtered.filter(ch => {
           const score = ch.reliabilityScore || 100;
-          return score > 50;
+          return score >= RELIABILITY_THRESHOLD && !ch.isSoftDisabled;
         });
       }
 
@@ -296,176 +371,12 @@ export default function IPTVPlayer() {
     }
   }, [sleepTimer]);
 
-  // Setup HLS player when channel changes
-  useEffect(() => {
-    if (selectedChannel && videoRef.current) {
-      const video = videoRef.current;
-      setPlaybackError(null);
+  function handlePlaybackError(error: string, failedAttempt: StreamAttempt | null = activeStreamAttempt) {
 
-      // Determine current URL based on retry index
-      let streamUrl = selectedChannel.url;
-      if (currentStreamIndex > 0 && selectedChannel.alternatives) {
-        streamUrl = selectedChannel.alternatives[currentStreamIndex - 1]?.url || selectedChannel.url;
-      }
-
-      // Destroy previous HLS instance
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-
-      // Track watch history
-      addToHistory(selectedChannel);
-
-      // Check if the stream is HLS
-      if (streamUrl.includes('.m3u8')) {
-        if (Hls.isSupported()) {
-          const hls = new Hls({
-            enableWorker: true,
-            lowLatencyMode: isLowLatency,
-            maxBufferLength: isLowLatency ? 5 : 30, // Tighter buffer for low latency
-            maxMaxBufferLength: isLowLatency ? 10 : 60,
-            debug: false,
-            // Aggressive Live Sync Settings
-            liveSyncDurationCount: 2, // Target being 2 segments from edge
-            liveMaxLatencyDurationCount: 10, // Force seek if >10 segments behind (~30-60s)
-            maxLiveSyncPlaybackRate: 2.0, // Catch up at 2x speed if safely possible
-            manifestLoadingTimeOut: 10000,
-            levelLoadingTimeOut: 10000,
-          });
-          hls.loadSource(streamUrl);
-          hls.attachMedia(video);
-
-          // Apply quality settings if HLS supports it
-          hls.on(Hls.Events.MANIFEST_PARSED, (event, data) => {
-            const levels = data.levels;
-            if (levels.length > 0 && selectedQuality !== 'auto') {
-              const targetHeight = parseInt(selectedQuality);
-              const levelIndex = levels.findIndex(
-                level => level.height === targetHeight
-              );
-              if (levelIndex !== -1) {
-                hls.currentLevel = levelIndex;
-              }
-            }
-            video.play().catch((err) => {
-              if (err.name === 'NotAllowedError') {
-                console.warn('Autoplay blocked by browser. User interaction required.');
-                setIsAutoplayBlocked(true);
-              } else if (err.name !== 'AbortError') {
-                console.error('Playback failed:', err);
-                handlePlaybackError('Failed to start playback. Please try another channel.');
-              }
-            });
-          });
-
-          // Aggressive Stall Recovery
-          hls.on('hlsBufferStalled' as any, () => {
-            // If we are stalled and significantly behind live edge (>5s), force jump
-            if (hls.liveSyncPosition) {
-              const latency = hls.liveSyncPosition - video.currentTime;
-              if (latency > 5) {
-                console.warn('Stream stalled and drifting (latency: ' + latency.toFixed(1) + 's), forcing sync to live edge...');
-                video.currentTime = hls.liveSyncPosition;
-                video.play();
-              }
-            }
-          });
-
-          // DVR Logic: Update window on level load
-          hls.on(Hls.Events.LEVEL_LOADED, (event, data) => {
-            if (data.details.live) {
-              const duration = data.details.totalduration;
-              const start = data.details.fragments[0].start;
-              const end = data.details.fragments[data.details.fragments.length - 1].start + data.details.fragments[data.details.fragments.length - 1].duration;
-
-              // Only update if window has shifted significantly (> 2s) to prevent excessive re-renders
-              setDvrWindow(prev => {
-                if (Math.abs(prev.start - start) < 2 && Math.abs(prev.end - end) < 2) {
-                  return prev;
-                }
-                return { start, end, current: video.currentTime };
-              });
-
-              // Check if we are "live" (within 15s of edge)
-              const liveStatus = end - video.currentTime < 15;
-              setIsLive(prev => prev === liveStatus ? prev : liveStatus);
-            }
-          });
-
-          hls.on(Hls.Events.ERROR, (event, data) => {
-            const errorDetails = {
-              type: data.type,
-              details: data.details,
-              fatal: data.fatal,
-              url: data.url || streamUrl,
-              response: data.response ? {
-                code: data.response.code,
-                text: data.response.text
-              } : null
-            };
-
-            // detailed logs only for fatal or specific errors
-            if (data.fatal || errorDetails.details === 'manifestLoadError') {
-              console.error('HLS Error:', JSON.stringify(errorDetails, null, 2));
-            } else {
-              // lighter log for non-fatal
-              console.warn(`HLS Non-fatal error: ${data.type} - ${data.details}`);
-            }
-
-            if (data.fatal) {
-              switch (data.type) {
-                case Hls.ErrorTypes.NETWORK_ERROR:
-                  console.log('Network error detected, attempting to recover...');
-                  hls.startLoad();
-                  setPlaybackError('Network error, retrying...');
-                  break;
-                case Hls.ErrorTypes.MEDIA_ERROR:
-                  console.log('Media error detected, attempting to recover...');
-                  hls.recoverMediaError();
-                  setPlaybackError('Media error, attempting to recover...');
-                  break;
-                default:
-                  console.log('Fatal error, cannot recover');
-                  hls.destroy();
-                  handlePlaybackError('Stream unavailable. This channel may be offline.');
-                  break;
-              }
-            }
-          });
-
-          hlsRef.current = hls;
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = streamUrl;
-          video.play().catch((err) => {
-            if (err.name !== 'AbortError') {
-              console.error('Native HLS playback failed:', err);
-              handlePlaybackError('Failed to play. This channel may be offline.');
-            }
-          });
-        }
-      } else {
-        video.src = streamUrl;
-        video.play().catch((err) => {
-          if (err.name === 'NotAllowedError') {
-            setIsAutoplayBlocked(true);
-          } else if (err.name !== 'AbortError') {
-            console.error('Direct stream playback failed:', err);
-            handlePlaybackError('Failed to play. This channel may be offline.');
-          }
-        });
-      }
+    if (failedAttempt) {
+      void reportBrokenChannel(failedAttempt);
     }
 
-    return () => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-    };
-  }, [selectedChannel, selectedQuality, isLowLatency, currentStreamIndex]);
-
-  const handlePlaybackError = (error: string) => {
     // Attempt failover if possible
     if (selectedChannel) {
       const alternatives = selectedChannel.alternatives || [];
@@ -490,27 +401,22 @@ export default function IPTVPlayer() {
 
     setIsRetrying(false);
     setPlaybackError(error);
-    // Report broken channel automatically
-    if (selectedChannel && error.includes('offline')) {
-      reportBrokenChannel();
-    }
-  };
+  }
 
-  const reportBrokenChannel = async () => {
-    if (!selectedChannel) return;
+  const reportBrokenChannel = async (attempt: StreamAttempt) => {
     try {
       await fetch('/api/reliability', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          channelId: selectedChannel.id,
-          channelName: selectedChannel.name,
-          channelUrl: selectedChannel.url,
-          channelSource: selectedChannel.source,
+          channelId: attempt.channelId,
+          channelName: attempt.channelName,
+          channelUrl: attempt.url,
+          channelSource: attempt.source,
           issue: 'broken',
         }),
       });
-      fetchChannelReliability(selectedChannel);
+      fetchChannelReliability(attempt);
     } catch (error) {
       console.error('Error reporting broken channel:', error);
     }
@@ -527,7 +433,7 @@ export default function IPTVPlayer() {
     setLoading(true);
     try {
       const response = await fetch(
-        `/api/iptv/channels?source=${selectedSource}&country=${selectedCountry}&skipBroken=${showBroken}`
+        `/api/iptv/channels?source=${selectedSource}&country=${selectedCountry}&skipBroken=${!showBroken}`
       );
       if (!response.ok) throw new Error('Failed to fetch playlist');
 
@@ -586,7 +492,7 @@ export default function IPTVPlayer() {
       // 3. Fallback: Force reload if we seem completely stuck
       console.warn("Live sync failed, reloading stream source...");
       hls.stopLoad();
-      hls.loadSource(selectedChannel?.url || "");
+      hls.loadSource(activeStreamAttempt?.url || selectedChannel?.url || "");
       hls.startLoad();
       hls.once(Hls.Events.MANIFEST_PARSED, () => {
         video.play();
@@ -633,10 +539,10 @@ export default function IPTVPlayer() {
     }
   };
 
-  const fetchChannelReliability = async (channel: ExtendedChannel) => {
+  const fetchChannelReliability = async (attempt: Pick<StreamAttempt, 'channelId' | 'source'>) => {
     try {
       const response = await fetch(
-        `/api/reliability?channelId=${channel.id}&source=${channel.source}`
+        `/api/reliability?channelId=${attempt.channelId}&source=${attempt.source}`
       );
       if (response.ok) {
         const data = await response.json();
@@ -682,18 +588,25 @@ export default function IPTVPlayer() {
     }
   };
 
-  const addToHistory = async (channel: ExtendedChannel) => {
+  const addToHistory = async (channel: {
+    channelId: string;
+    channelName: string;
+    channelUrl: string;
+    channelLogo?: string;
+    channelCountry?: string;
+    channelSource: IPTVSource;
+  }) => {
     try {
       await fetch('/api/history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          channelId: channel.id,
-          channelName: channel.name,
-          channelUrl: channel.url,
-          channelLogo: channel.logo,
-          channelCountry: channel.country,
-          channelSource: channel.source,
+          channelId: channel.channelId,
+          channelName: channel.channelName,
+          channelUrl: channel.channelUrl,
+          channelLogo: channel.channelLogo,
+          channelCountry: channel.channelCountry,
+          channelSource: channel.channelSource,
         }),
       });
     } catch (error) {
@@ -701,17 +614,38 @@ export default function IPTVPlayer() {
     }
   };
 
+  const trackPlaybackSuccess = () => {
+    if (!selectedChannel || !activeStreamAttempt) {
+      return;
+    }
+
+    if (trackedPlaybackSessionIdRef.current === playbackSessionIdRef.current) {
+      return;
+    }
+
+    trackedPlaybackSessionIdRef.current = playbackSessionIdRef.current;
+
+    void addToHistory({
+      channelId: activeStreamAttempt.channelId,
+      channelName: activeStreamAttempt.channelName,
+      channelUrl: activeStreamAttempt.url,
+      channelLogo: selectedChannel.logo,
+      channelCountry: selectedChannel.country,
+      channelSource: activeStreamAttempt.source,
+    });
+  };
+
   const submitFeedback = async () => {
-    if (!selectedChannel) return;
+    if (!selectedChannel || !activeStreamAttempt) return;
     try {
       const response = await fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          channelId: selectedChannel.id,
-          channelName: selectedChannel.name,
-          channelUrl: selectedChannel.url,
-          channelSource: selectedChannel.source,
+          channelId: activeStreamAttempt.channelId,
+          channelName: activeStreamAttempt.channelName,
+          channelUrl: activeStreamAttempt.url,
+          channelSource: activeStreamAttempt.source,
           issueType: feedbackType,
           description: feedbackDesc,
         }),
@@ -719,7 +653,7 @@ export default function IPTVPlayer() {
       if (response.ok) {
         setFeedbackOpen(false);
         setFeedbackDesc('');
-        fetchChannelReliability(selectedChannel);
+        fetchChannelReliability(activeStreamAttempt);
       }
     } catch (error) {
       console.error('Error submitting feedback:', error);
@@ -745,11 +679,12 @@ export default function IPTVPlayer() {
     return d.toLocaleDateString();
   };
 
-  const getSourceName = (source: SourceValue): string => {
-    const names: Record<SourceValue, string> = {
+  const getSourceName = (source: IPTVSource): string => {
+    const names: Record<IPTVSource, string> = {
       'iptv-org': 'IPTV-org',
       'free-tv': 'Free-TV',
-      'world-iptv': 'World-IPTV',
+      'legal-plus': 'Legal Plus',
+      'world-iptv': 'World-IPTV (Legacy)',
       'all': 'All Sources',
     };
     return names[source];
@@ -757,22 +692,20 @@ export default function IPTVPlayer() {
 
   const getReliabilityColor = (score: number): string => {
     if (score >= 80) return 'text-green-500';
-    if (score >= 60) return 'text-yellow-500';
+    if (score >= RELIABILITY_THRESHOLD) return 'text-yellow-500';
     if (score >= 40) return 'text-orange-500';
     return 'text-red-500';
   };
 
   const getReliabilityBadge = (score: number): { color: string; text: string } => {
     if (score >= 80) return { color: 'bg-green-500', text: 'Excellent' };
-    if (score >= 60) return { color: 'bg-yellow-500', text: 'Good' };
+    if (score >= RELIABILITY_THRESHOLD) return { color: 'bg-yellow-500', text: 'Good' };
     if (score >= 40) return { color: 'bg-orange-500', text: 'Fair' };
     return { color: 'bg-red-500', text: 'Poor' };
   };
 
   const getCurrentSource = () => {
-    if (!selectedChannel) return 'iptv-org';
-    if (currentStreamIndex === 0) return selectedChannel.source;
-    return selectedChannel.alternatives?.[currentStreamIndex - 1]?.source || selectedChannel.source;
+    return activeStreamAttempt?.source || selectedChannel?.source || 'iptv-org';
   };
 
   const collections = [
@@ -790,18 +723,33 @@ export default function IPTVPlayer() {
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div className="flex items-center gap-3">
               <Tv className="h-6 w-6 text-primary" />
-              <h1 className="text-2xl font-bold">IPTV Live TV</h1>
+              <div>
+                <h1 className="text-2xl font-bold">IPTV Live TV</h1>
+                <p className="text-sm text-muted-foreground">Live channels on this page, official movies and series on the new discovery catalog.</p>
+              </div>
             </div>
             <div className="flex items-center gap-3 flex-wrap">
+              <Button asChild variant="outline" size="sm">
+                <Link href="/discover">
+                  <Database className="h-4 w-4" />
+                  Free Movies & Series
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link href="/f1">
+                  <Flag className="h-4 w-4" />
+                  F1
+                </Link>
+              </Button>
+
               {/* Source Selector */}
-              <Select value={selectedSource} onValueChange={(v) => setSelectedSource(v as SourceValue)}>
+              <Select value={selectedSource} onValueChange={(v) => setSelectedSource(v as SelectorSourceValue)}>
                 <SelectTrigger className="w-40">
                   <SelectValue placeholder="Source" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="iptv-org">IPTV-org</SelectItem>
                   <SelectItem value="free-tv">Free-TV/IPTV</SelectItem>
-                  <SelectItem value="world-iptv">Luluvise/World-IPTV</SelectItem>
                   <SelectItem value="legal-plus">Legal Plus (Premium FTA)</SelectItem>
                   <SelectItem value="all">All Sources</SelectItem>
                 </SelectContent>
@@ -861,7 +809,11 @@ export default function IPTVPlayer() {
                           videoRef.current.paused ? videoRef.current.play() : videoRef.current.pause();
                         }
                       }}
-                      onPlay={() => setIsPlaying(true)}
+                      onPlay={() => {
+                        setIsPlaying(true);
+                        setIsAutoplayBlocked(false);
+                        trackPlaybackSuccess();
+                      }}
                       onPause={() => setIsPlaying(false)}
                       autoPlay
                       playsInline
@@ -1002,19 +954,24 @@ export default function IPTVPlayer() {
                     </div>
                   )}
 
-                  {/* Channel Reliability Warning */}
-                  {channelReliability && channelReliability.reliabilityScore < 60 && (
+                  {/* Channel Availability Warning */}
+                  {(selectedChannel?.isSoftDisabled || (channelReliability && channelReliability.reliabilityScore < RELIABILITY_THRESHOLD)) && (
                     <div className="absolute bottom-4 left-4 right-4 bg-destructive/90 text-destructive-foreground px-4 py-3 rounded-lg backdrop-blur-sm z-10">
                       <div className="flex items-center gap-2">
                         <AlertTriangle className="h-5 w-5 flex-shrink-0" />
                         <div className="flex-1">
-                          <p className="font-semibold text-sm">Channel Reliability Issue</p>
+                          <p className="font-semibold text-sm">Currently unavailable</p>
                           <p className="text-xs mt-1">
-                            This channel has been reported broken {channelReliability.brokenCount} times
+                            {selectedChannel?.isSoftDisabled
+                              ? `Last checked ${selectedChannel.lastProbeAt ? formatTimestamp(String(selectedChannel.lastProbeAt)) : 'recently'}.`
+                              : `This channel has ${channelReliability?.brokenCount || 0} reliability reports.`}
                           </p>
+                          {selectedChannel?.isSoftDisabled && isFavorite(selectedChannel.id) && (
+                            <p className="text-xs mt-2 opacity-80">We&apos;ll keep checking this stream.</p>
+                          )}
                           {selectedChannel?.alternatives && selectedChannel.alternatives.length > 0 && (
                             <p className="text-xs mt-2 opacity-75">
-                              Try alternative from: {selectedChannel.alternatives[0].source}
+                              Try alternative source: {getSourceName(selectedChannel.alternatives[0].source)}
                             </p>
                           )}
                         </div>
@@ -1163,7 +1120,7 @@ export default function IPTVPlayer() {
                     </div>
 
                     {/* Alternative Sources */}
-                    {selectedChannel.alternatives && selectedChannel.alternatives.length > 0 && channelReliability && channelReliability.reliabilityScore < 60 && (
+                    {selectedChannel.alternatives && selectedChannel.alternatives.length > 0 && (selectedChannel.isSoftDisabled || (channelReliability && channelReliability.reliabilityScore < RELIABILITY_THRESHOLD)) && (
                       <div className="mt-3 p-3 bg-secondary/50 rounded-lg">
                         <p className="text-sm font-medium mb-2">Alternative Sources Available:</p>
                         <div className="flex flex-wrap gap-2">
@@ -1645,7 +1602,7 @@ export default function IPTVPlayer() {
         <div className="container mx-auto px-4 text-center text-sm text-muted-foreground">
           <p className="flex items-center justify-center gap-2">
             <Database className="h-4 w-4" />
-            Powered by IPTV-org, Free-TV, and World-IPTV • 100% Legal Free-to-Air Channels
+            Powered by IPTV-org, Free-TV, and Legal Plus • 100% Legal Free-to-Air Channels
           </p>
           <p className="mt-1 text-xs">
             Multiple sources • Reliability tracking • Channel alternates available

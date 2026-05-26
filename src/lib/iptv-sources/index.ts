@@ -1,9 +1,9 @@
 import { IPTVSource, ExtendedChannel, AggregatedPlaylist } from './types';
 import { fetchIPTVOrgChannels } from './iptv-org';
 import { fetchFreeTVChannels } from './free-tv';
-import { fetchWorldIPTVChannels } from './world-iptv';
 import { fetchLegalPlusChannels } from './legal-plus';
 import { aggregatePlaylists } from './deduplicator';
+import { getLegacyAwareSourceName, isSelectableIPTVSource } from './source-policy';
 
 /**
  * Main aggregator function to fetch channels from specified source(s)
@@ -14,12 +14,15 @@ export async function fetchChannels(
   category?: string
 ): Promise<AggregatedPlaylist> {
   try {
+    if (!isSelectableIPTVSource(source)) {
+      throw new Error(`Unsupported active source: ${source}`);
+    }
+
     // Handle 'all' source
     if (source === 'all') {
-      const [iptvOrg, freeTV, worldIPTV, legalPlus] = await Promise.allSettled([
+      const [iptvOrg, freeTV, legalPlus] = await Promise.allSettled([
         fetchIPTVOrgChannels(country),
         fetchFreeTVChannels(country),
-        fetchWorldIPTVChannels(country, category),
         fetchLegalPlusChannels(country),
       ]);
 
@@ -40,15 +43,6 @@ export async function fetchChannels(
           count: freeTV.value.channels.length,
           lastUpdated: freeTV.value.lastUpdated,
           channels: freeTV.value.channels,
-        };
-      }
-
-      if (worldIPTV.status === 'fulfilled') {
-        sourcePlaylists['world-iptv'] = {
-          url: worldIPTV.value.sourceUrl,
-          count: worldIPTV.value.channels.length,
-          lastUpdated: worldIPTV.value.lastUpdated,
-          channels: worldIPTV.value.channels,
         };
       }
 
@@ -73,9 +67,6 @@ export async function fetchChannels(
         break;
       case 'free-tv':
         playlist = await fetchFreeTVChannels(country);
-        break;
-      case 'world-iptv':
-        playlist = await fetchWorldIPTVChannels(country, category);
         break;
       case 'legal-plus':
         playlist = await fetchLegalPlusChannels(country);
@@ -108,6 +99,7 @@ export async function getSourceStatus(): Promise<Record<IPTVSource, boolean>> {
   const statuses: Record<IPTVSource, boolean> = {
     'iptv-org': false,
     'free-tv': false,
+    // Sealed legacy source. Keep display/read compatibility, but never runtime-fetch new data.
     'world-iptv': false,
     'legal-plus': false,
     'all': false,
@@ -116,14 +108,12 @@ export async function getSourceStatus(): Promise<Record<IPTVSource, boolean>> {
   const checks = await Promise.allSettled([
     fetchIPTVOrgChannels().then(() => true).catch(() => false),
     fetchFreeTVChannels().then(() => true).catch(() => false),
-    fetchWorldIPTVChannels().then(() => true).catch(() => false),
     fetchLegalPlusChannels().then(() => true).catch(() => false),
   ]);
 
   if (checks[0].status === 'fulfilled') statuses['iptv-org'] = checks[0].value;
   if (checks[1].status === 'fulfilled') statuses['free-tv'] = checks[1].value;
-  if (checks[2].status === 'fulfilled') statuses['world-iptv'] = checks[2].value;
-  if (checks[3].status === 'fulfilled') statuses['legal-plus'] = checks[3].value;
+  if (checks[2].status === 'fulfilled') statuses['legal-plus'] = checks[2].value;
 
   return statuses;
 }
@@ -132,12 +122,5 @@ export async function getSourceStatus(): Promise<Record<IPTVSource, boolean>> {
  * Get source display name
  */
 export function getSourceName(source: IPTVSource): string {
-  const names: Record<IPTVSource, string> = {
-    'iptv-org': 'IPTV-org',
-    'free-tv': 'Free-TV/IPTV',
-    'world-iptv': 'Luluvise/World-IPTV',
-    'legal-plus': 'Legal Plus (Premium FTA)',
-    'all': 'All Sources',
-  };
-  return names[source];
+  return getLegacyAwareSourceName(source);
 }

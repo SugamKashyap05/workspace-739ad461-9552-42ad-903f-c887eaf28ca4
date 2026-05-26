@@ -3,6 +3,8 @@ import { db } from '@/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { favoriteSchema } from '@/lib/validations';
+import { isKnownWritableChannel, recordFavoriteChange } from '@/lib/channel-stats-service';
+import { isActiveIPTVSource } from '@/lib/iptv-sources/source-policy';
 
 // Get all favorites for a user
 export async function GET(req: NextRequest) {
@@ -51,49 +53,29 @@ export async function POST(req: NextRequest) {
     }
 
     const { channelId, channelName, channelUrl, channelLogo, channelCountry, channelSource } = validation.data;
-
-    const favorite = await db.favorite.upsert({
-      where: {
-        userId_channelId_channelSource: {
-          userId,
-          channelId,
-          channelSource: channelSource || 'iptv-org',
-        },
-      },
-      update: {
-        channelName,
-        channelUrl,
-        channelLogo,
-        channelCountry,
-      },
-      create: {
-        userId,
-        channelId,
-        channelName,
-        channelUrl,
-        channelLogo,
-        channelCountry,
-        channelSource: channelSource || 'iptv-org',
-      },
+    const known = await isKnownWritableChannel({
+      channelId,
+      channelName,
+      channelUrl,
+      channelSource,
     });
 
-    // Update channel stats
-    await db.channelStats.upsert({
-      where: {
-        channelId_channelSource: {
-          channelId,
-          channelSource: channelSource || 'iptv-org',
-        },
-      },
-      update: {
-        favoriteCount: { increment: 1 },
-      },
-      create: {
-        channelId,
-        channelName,
-        channelSource: channelSource || 'iptv-org',
-        favoriteCount: 1,
-      },
+    if (!known) {
+      return NextResponse.json(
+        { error: 'Unknown channel. Favorites are only accepted for configured sources.' },
+        { status: 400 }
+      );
+    }
+
+    const { favorite } = await recordFavoriteChange({
+      action: 'add',
+      userId,
+      channelId,
+      channelName,
+      channelUrl,
+      channelLogo,
+      channelCountry,
+      channelSource,
     });
 
     return NextResponse.json(favorite);
@@ -116,6 +98,7 @@ export async function DELETE(req: NextRequest) {
     }
     const userId = session.user.id;
     const channelId = searchParams.get('channelId');
+    const channelSource = searchParams.get('channelSource');
 
     if (!channelId) {
       return NextResponse.json(
@@ -124,12 +107,33 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    await db.favorite.deleteMany({
+    const favorites = await db.favorite.findMany({
       where: {
         userId,
         channelId,
+        ...(channelSource ? { channelSource } : {}),
       },
     });
+
+    for (const favorite of favorites) {
+      if (!isActiveIPTVSource(favorite.channelSource)) {
+        await db.favorite.delete({
+          where: { id: favorite.id },
+        });
+        continue;
+      }
+
+      await recordFavoriteChange({
+        action: 'remove',
+        userId,
+        channelId: favorite.channelId,
+        channelName: favorite.channelName,
+        channelUrl: favorite.channelUrl,
+        channelLogo: favorite.channelLogo,
+        channelCountry: favorite.channelCountry,
+        channelSource: favorite.channelSource,
+      });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, Terminal, Pause, Play, Trash2, Power } from "lucide-react";
+import { Loader2, RefreshCw, Terminal, Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface LogEntry {
@@ -16,16 +16,7 @@ export default function LogsPage() {
     const [paused, setPaused] = useState(false);
     const scrollRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        fetchLogs();
-        const interval = setInterval(() => {
-            if (!paused) fetchLogs();
-        }, 2000); // Poll every 2 seconds
-
-        return () => clearInterval(interval);
-    }, [paused]);
-
-    const fetchLogs = async () => {
+    async function fetchLogs() {
         try {
             const res = await fetch("/api/system/logs?limit=500");
             if (res.ok) {
@@ -36,7 +27,23 @@ export default function LogsPage() {
         } catch (error) {
             console.error("Failed to fetch logs", error);
         }
-    };
+    }
+
+    useEffect(() => {
+        const initialFetch = setTimeout(() => {
+            void fetchLogs();
+        }, 0);
+        const interval = setInterval(() => {
+            if (!paused) {
+                void fetchLogs();
+            }
+        }, 2000); // Poll every 2 seconds
+
+        return () => {
+            clearTimeout(initialFetch);
+            clearInterval(interval);
+        };
+    }, [paused]);
 
     useEffect(() => {
         if (scrollRef.current && !paused) {

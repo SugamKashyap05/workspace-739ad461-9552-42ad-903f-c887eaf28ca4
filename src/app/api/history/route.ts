@@ -3,6 +3,8 @@ import { db } from '@/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { historySchema } from '@/lib/validations';
+import { isKnownWritableChannel, recordView, recomputeFromRows } from '@/lib/channel-stats-service';
+import { isActiveIPTVSource } from '@/lib/iptv-sources/source-policy';
 
 // Get watch history for a user
 export async function GET(req: NextRequest) {
@@ -53,40 +55,28 @@ export async function POST(req: NextRequest) {
     }
 
     const { channelId, channelName, channelUrl, channelLogo, channelCountry, channelSource } = validation.data;
-
-    // Add to history (allowing duplicates for history log, or unique per channel if preferred)
-    // Here we allow duplicates but we could also use upsert if we only want one entry per channel in recent history
-    const history = await db.watchHistory.create({
-      data: {
-        userId,
-        channelId,
-        channelName,
-        channelUrl,
-        channelLogo,
-        channelCountry,
-        channelSource: channelSource || 'iptv-org',
-      },
+    const known = await isKnownWritableChannel({
+      channelId,
+      channelName,
+      channelUrl,
+      channelSource,
     });
 
-    // Update channel stats
-    await db.channelStats.upsert({
-      where: {
-        channelId_channelSource: {
-          channelId,
-          channelSource: channelSource || 'iptv-org',
-        },
-      },
-      update: {
-        viewCount: { increment: 1 },
-        lastWatched: new Date(),
-      },
-      create: {
-        channelId,
-        channelName,
-        channelSource: channelSource || 'iptv-org',
-        viewCount: 1,
-        lastWatched: new Date(),
-      },
+    if (!known) {
+      return NextResponse.json(
+        { error: 'Unknown channel. History is only accepted for configured sources.' },
+        { status: 400 }
+      );
+    }
+
+    const { history } = await recordView({
+      userId,
+      channelId,
+      channelName,
+      channelUrl,
+      channelLogo,
+      channelCountry,
+      channelSource,
     });
 
     return NextResponse.json(history);
@@ -109,9 +99,33 @@ export async function DELETE(req: NextRequest) {
     }
     const userId = session.user.id;
 
+    const affected = await db.watchHistory.findMany({
+      where: { userId },
+      select: {
+        channelId: true,
+        channelName: true,
+        channelSource: true,
+      },
+    });
+
     await db.watchHistory.deleteMany({
       where: { userId },
     });
+
+    const uniqueKeys = new Map<string, { channelId: string; channelName: string; channelSource: string }>();
+    affected.forEach((item) => {
+      uniqueKeys.set(`${item.channelId}:${item.channelSource}`, item);
+    });
+
+    for (const item of uniqueKeys.values()) {
+      if (isActiveIPTVSource(item.channelSource)) {
+        await recomputeFromRows({
+          channelId: item.channelId,
+          channelName: item.channelName,
+          channelSource: item.channelSource,
+        });
+      }
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

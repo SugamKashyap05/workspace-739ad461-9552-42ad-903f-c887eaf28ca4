@@ -1,4 +1,5 @@
 export type IPTVSource = 'iptv-org' | 'free-tv' | 'world-iptv' | 'legal-plus' | 'all';
+export type ActiveIPTVSource = 'iptv-org' | 'free-tv' | 'legal-plus';
 
 export interface IPTVChannel {
   id: string;
@@ -16,6 +17,10 @@ export interface ExtendedChannel extends IPTVChannel {
   sourceUrl: string;
   reliabilityScore?: number;
   brokenReports?: number;
+  healthStatus?: string;
+  healthErrorType?: string | null;
+  isSoftDisabled?: boolean;
+  lastProbeAt?: string | Date | null;
   alternatives?: ExtendedChannel[];
 }
 
