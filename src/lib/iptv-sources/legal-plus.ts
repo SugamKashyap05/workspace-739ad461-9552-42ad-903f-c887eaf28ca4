@@ -1,4 +1,5 @@
 import { IPTVSource, ExtendedChannel, SourcePlaylist } from './types';
+import { parseM3U } from './m3u-parser';
 
 /**
  * Fetch specialized legal-only channels (Samsung TV Plus, LG Channels, etc.)
@@ -72,56 +73,4 @@ export async function fetchLegalPlusChannels(
             languages: [],
         };
     }
-}
-
-function parseM3U(content: string, source: IPTVSource): ExtendedChannel[] {
-    const channels: ExtendedChannel[] = [];
-    const lines = content.split('\n');
-    let currentChannel: Partial<ExtendedChannel> = {};
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-
-        if (line.startsWith('#EXTINF:')) {
-            currentChannel = { source };
-
-            const nameMatch = line.match(/,(.+)$/);
-            if (nameMatch) {
-                currentChannel.name = nameMatch[1].trim();
-            }
-
-            const logoMatch = line.match(/tvg-logo="([^"]+)"/);
-            if (logoMatch) {
-                currentChannel.logo = logoMatch[1];
-            }
-
-            const groupMatch = line.match(/group-title="([^"]+)"/);
-            if (groupMatch) {
-                currentChannel.category = groupMatch[1];
-            }
-
-            const countryMatch = line.match(/tvg-country="([^"]+)"/);
-            if (countryMatch) {
-                currentChannel.country = countryMatch[1];
-            }
-
-            const tvgIdMatch = line.match(/tvg-id="([^"]+)"/);
-            if (tvgIdMatch) {
-                currentChannel.tvgId = tvgIdMatch[1];
-            }
-
-            const urlHash = Buffer.from(line).toString('base64').substring(0, 8);
-            currentChannel.id = tvgIdMatch
-                ? `legal-plus-${tvgIdMatch[1]}`
-                : `legal-plus-gen-${urlHash}`;
-            currentChannel.sourceUrl = line;
-        }
-        else if (line && !line.startsWith('#') && currentChannel.name) {
-            currentChannel.url = line;
-            channels.push(currentChannel as ExtendedChannel);
-            currentChannel = {};
-        }
-    }
-
-    return channels;
 }
