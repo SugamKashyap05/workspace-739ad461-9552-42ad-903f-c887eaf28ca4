@@ -13,11 +13,15 @@ if (!fs.existsSync(RECORDINGS_DIR)) {
 
 async function checkFfmpegRunning(filePath: string): Promise<boolean> {
   for (const [, proc] of activeProcesses) {
-    // If we have the process handle, it's running
+    if (proc.exitCode === null) {
+      return true;
+    }
   }
-  // Fallback: check if the file exists and is being written to (heuristic)
+  // Fallback: heuristic — file exists and is non-zero size suggests a recent write
   try {
-    return fs.existsSync(filePath);
+    if (!fs.existsSync(filePath)) return false;
+    const stat = fs.statSync(filePath);
+    return stat.size > 0;
   } catch {
     return false;
   }
@@ -43,7 +47,9 @@ async function reconcileStartup() {
   }
 }
 
-async function startRecording(schedule: any) {
+async function startRecording(
+  schedule: { id: string; title: string; channelUrl: string; userId: string; channelId: string },
+) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
   const fileName = `${schedule.id}-${Date.now()}.mp4`;
@@ -151,7 +157,7 @@ async function startRecording(schedule: any) {
         });
 
         console.log(`[Recorder Worker] Recording finished for ${schedule.id} with status ${finalStatus} (exit code: ${code})`);
-        resolve(encoder === 'h264_nvenc' ? false : true);
+        resolve(code === 0 || code === 255);
       });
 
       setTimeout(() => {
@@ -228,17 +234,22 @@ async function checkSchedules() {
   }
 }
 
+let recorderInterval: ReturnType<typeof setInterval> | null = null;
+
 export function startRecorderWorker(): () => void {
   console.log('[Recorder Worker] Starting...');
   reconcileStartup();
 
-  const interval = setInterval(checkSchedules, 60_000);
+  recorderInterval = setInterval(checkSchedules, 60_000);
   checkSchedules();
 
   console.log(`[Recorder Worker] Started (max concurrent: ${MAX_CONCURRENT_FFMPEG})`);
 
   return () => {
-    clearInterval(interval);
+    if (recorderInterval !== null) {
+      clearInterval(recorderInterval);
+      recorderInterval = null;
+    }
     for (const [, proc] of activeProcesses) {
       try {
         proc.kill('SIGINT');
@@ -252,6 +263,10 @@ export function startRecorderWorker(): () => void {
 }
 
 export function stopRecorderWorker() {
+  if (recorderInterval !== null) {
+    clearInterval(recorderInterval);
+    recorderInterval = null;
+  }
   for (const [, proc] of activeProcesses) {
     try {
       proc.kill('SIGINT');

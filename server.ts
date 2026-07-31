@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import process from 'process';
-import { startRecorderWorker, stopRecorderWorker } from '@/lib/recorder/worker';
-import { startEpgSync, stopEpgSync } from '@/lib/epg/daemon';
+import { startRecorderWorker } from '@/lib/recorder/worker';
+import { startEpgSync } from '@/lib/epg/daemon';
 
 const PORT = parseInt(process.env.PORT || '1919', 10);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
@@ -54,4 +54,16 @@ process.on('SIGINT', () => {
 process.on('SIGTERM', () => {
   console.log('[Server] SIGTERM received, shutting down...');
   cleanupAndExit(0);
+});
+
+// Prevent unhandled errors from silently killing the process
+// without terminating the Next.js child process as well.
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Uncaught exception:', err);
+  cleanupAndExit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Unhandled rejection:', reason);
+  cleanupAndExit(1);
 });

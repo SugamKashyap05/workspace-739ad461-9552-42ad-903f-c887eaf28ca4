@@ -6,6 +6,7 @@ import path from 'path';
 import { db } from '@/lib/db';
 
 const XMLTV_URL = process.env.EPG_XMLTV_URL || 'https://i.mjh.nz/PlutoTV/us.xml.gz';
+let cronTask: ReturnType<typeof cron.schedule> | null = null;
 const RETENTION_DAYS = parseInt(process.env.RECORDING_RETENTION_DAYS || '14', 10);
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 
@@ -126,7 +127,7 @@ export function startEpgSync(): () => void {
   cleanupOldRecordings().catch(console.error);
 
   // Schedule nightly at 3 AM
-  const task = cron.schedule('0 3 * * *', async () => {
+  cronTask = cron.schedule('0 3 * * *', async () => {
     await syncEpg();
     await cleanupOldRecordings();
   });
@@ -134,11 +135,18 @@ export function startEpgSync(): () => void {
   console.log('[EPG Sync Worker] Started (nightly at 3 AM)');
 
   return () => {
-    task.stop();
+    if (cronTask) {
+      cronTask.stop();
+      cronTask = null;
+    }
     console.log('[EPG Sync Worker] Stopped.');
   };
 }
 
 export function stopEpgSync() {
-  console.log('[EPG Sync Worker] Stopping...');
+  if (cronTask) {
+    cronTask.stop();
+    cronTask = null;
+  }
+  console.log('[EPG Sync Worker] Stopped.');
 }

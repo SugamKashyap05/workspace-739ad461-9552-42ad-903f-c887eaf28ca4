@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const STREAM_CACHE_TTL = 60_000; // 60 seconds
 
-type SourceName = 'iptv-org' | 'free-tv' | 'legal-plus' | 'world-iptv' | string;
+type SourceName = 'iptv-org' | 'free-tv' | 'legal-plus';
 
 interface StreamCacheEntry {
   content: Buffer;
@@ -37,10 +37,28 @@ function getSourceHeaders(source: SourceName): Record<string, string> {
   return headers;
 }
 
+function isPrivateIpAddress(host: string): boolean {
+  // Reject loopback, link-local, and private RFC1918 ranges
+  const privateRanges = [
+    /^127\./,
+    /^10\./,
+    /^172\.(1[6-9]|2\d|3[01])\./,
+    /^192\.168\./,
+    /^169\.254\./, // link-local
+    /^0\./, // current network (class A)
+  ];
+  return privateRanges.some((re) => re.test(host));
+}
+
 function isValidStreamUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    // Block SSRF — reject private/internal IP addresses
+    if (isPrivateIpAddress(parsed.hostname)) return false;
+    // Block localhost variants
+    if (parsed.hostname === 'localhost' || parsed.hostname === 'metadata.google.internal') return false;
+    return true;
   } catch {
     return false;
   }
@@ -56,10 +74,7 @@ async function fetchManifest(url: string, source: SourceName): Promise<{ content
 
   const headers = getSourceHeaders(source);
 
-  const response = await fetch(url, {
-    headers,
-    next: { revalidate: 0 }, // Never cache at the Next.js edge for stream data
-  });
+  const response = await fetch(url, { headers });
 
   if (!response.ok) {
     throw new Error(`Stream fetch failed: ${response.status} ${response.statusText}`);
