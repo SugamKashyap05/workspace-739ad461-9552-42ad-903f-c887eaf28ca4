@@ -113,6 +113,14 @@ export default function IPTVPlayer() {
   const playbackSessionIdRef = useRef(0);
   const trackedPlaybackSessionIdRef = useRef<number | null>(null);
   const lastSelectedChannelKeyRef = useRef<string | null>(null);
+  const lastTrackedChannelRef = useRef<{
+    channelId: string;
+    channelName: string;
+    channelUrl: string;
+    channelLogo?: string;
+    channelCountry?: string;
+    channelSource: IPTVSource;
+  } | null>(null);
   const currentStreamAttempt = useMemo(
     () => selectedChannel ? resolveStreamAttempt(selectedChannel, currentStreamIndex) : null,
     [selectedChannel, currentStreamIndex]
@@ -219,6 +227,16 @@ export default function IPTVPlayer() {
       setIsRetrying(false);
       const channelKey = `${selectedChannel.id}:${selectedChannel.source}`;
       if (lastSelectedChannelKeyRef.current !== channelKey) {
+        // Save the last position of the previously tracked channel before switching
+        if (lastTrackedChannelRef.current && videoRef.current) {
+          const currentTime = videoRef.current.currentTime;
+          if (currentTime > 5) {
+            addToHistory({
+              ...lastTrackedChannelRef.current,
+              lastPosition: Math.round(currentTime * 1000),
+            });
+          }
+        }
         playbackSessionIdRef.current += 1;
         trackedPlaybackSessionIdRef.current = null;
         lastSelectedChannelKeyRef.current = channelKey;
@@ -614,6 +632,7 @@ export default function IPTVPlayer() {
     channelLogo?: string;
     channelCountry?: string;
     channelSource: IPTVSource;
+    lastPosition?: number;
   }) => {
     try {
       await fetch('/api/history', {
@@ -626,6 +645,7 @@ export default function IPTVPlayer() {
           channelLogo: channel.channelLogo,
           channelCountry: channel.channelCountry,
           channelSource: channel.channelSource,
+          lastPosition: channel.lastPosition,
         }),
       });
     } catch (error) {
@@ -643,6 +663,15 @@ export default function IPTVPlayer() {
     }
 
     trackedPlaybackSessionIdRef.current = playbackSessionIdRef.current;
+
+    lastTrackedChannelRef.current = {
+      channelId: activeStreamAttempt.channelId,
+      channelName: activeStreamAttempt.channelName,
+      channelUrl: activeStreamAttempt.url,
+      channelLogo: selectedChannel.logo,
+      channelCountry: selectedChannel.country,
+      channelSource: activeStreamAttempt.source,
+    };
 
     void addToHistory({
       channelId: activeStreamAttempt.channelId,
@@ -904,6 +933,59 @@ export default function IPTVPlayer() {
                 </ScrollArea>
               </div>
             )}
+
+            {/* Continue Watching */}
+            {(() => {
+              const continueWatching = history
+                .filter((item: any) => item.lastPosition != null && item.lastPosition > 0)
+                .reduce((acc: any[], item: any) => {
+                  const key = `${item.channelId}:${item.channelSource}`;
+                  if (!acc.some((a: any) => `${a.channelId}:${a.channelSource}` === key)) {
+                    acc.push(item);
+                  }
+                  return acc;
+                }, [])
+                .slice(0, 10);
+
+              if (continueWatching.length === 0) return null;
+
+              return (
+                <div className="mt-6">
+                  <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
+                    <Play className="h-5 w-5" /> Continue Watching
+                  </h3>
+                  <ScrollArea className="w-full">
+                    <div className="flex gap-3 pb-2">
+                      {continueWatching.map((item: any) => (
+                        <Card
+                          key={`continue-${item.channelId}-${item.channelSource}`}
+                          className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
+                          onClick={() => {
+                            if (playlist?.channels) {
+                              const channel = playlist.channels.find((ch: any) => ch.id === item.channelId);
+                              if (channel) setSelectedChannel(channel);
+                            }
+                          }}
+                        >
+                          <CardContent className="p-4">
+                            <div className="flex items-center gap-2 mb-2">
+                              {item.channelLogo && (
+                                <img src={item.channelLogo} alt={item.channelName} className="h-8 w-8 rounded object-cover" />
+                              )}
+                              <span className="text-xs text-muted-foreground">Resume</span>
+                            </div>
+                            <p className="font-medium text-sm truncate">{item.channelName}</p>
+                            <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
+                              <Badge variant="outline" className="text-xs">{Math.round(item.lastPosition / 1000)}s</Badge>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
+                  </ScrollArea>
+                </div>
+              );
+            })()}
 
             {/* Recommended For You */}
             {recommendations.length > 0 && (

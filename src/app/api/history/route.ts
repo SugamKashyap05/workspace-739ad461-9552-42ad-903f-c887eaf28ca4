@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { channelId, channelName, channelUrl, channelLogo, channelCountry, channelSource } = validation.data;
+    const { channelId, channelName, channelUrl, channelLogo, channelCountry, channelSource, lastPosition } = validation.data;
     const known = await isKnownWritableChannel({
       channelId,
       channelName,
@@ -77,6 +77,7 @@ export async function POST(req: NextRequest) {
       channelLogo,
       channelCountry,
       channelSource,
+      lastPosition,
     });
 
     return NextResponse.json(history);

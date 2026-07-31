@@ -19,7 +19,9 @@ export const channelSchema = z.object({
 
 export const favoriteSchema = channelSchema;
 
-export const historySchema = channelSchema;
+export const historySchema = channelSchema.extend({
+    lastPosition: z.number().int().nonnegative().optional(),
+});
 
 export const feedbackSchema = z.object({
     channelId: channelIdSchema,

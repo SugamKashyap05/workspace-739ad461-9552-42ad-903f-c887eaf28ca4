@@ -19,6 +19,7 @@ export interface ChannelEventInput extends ChannelKey {
   channelUrl?: string;
   channelLogo?: string | null;
   channelCountry?: string | null;
+  lastPosition?: number | null;
 }
 
 export interface UserChannelEventInput extends ChannelEventInput {
@@ -87,6 +88,7 @@ export async function recordView(input: UserChannelEventInput) {
         channelLogo: input.channelLogo,
         channelCountry: input.channelCountry,
         channelSource: input.channelSource,
+        lastPosition: input.lastPosition ?? null,
       },
     });
 
