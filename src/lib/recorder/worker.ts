@@ -1,0 +1,264 @@
+import { spawn, ChildProcess } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { db } from '@/lib/db';
+
+const MAX_CONCURRENT_FFMPEG = 3;
+const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
+const activeProcesses = new Map<string, ChildProcess>();
+
+if (!fs.existsSync(RECORDINGS_DIR)) {
+  fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+}
+
+async function checkFfmpegRunning(filePath: string): Promise<boolean> {
+  for (const [, proc] of activeProcesses) {
+    // If we have the process handle, it's running
+  }
+  // Fallback: check if the file exists and is being written to (heuristic)
+  try {
+    return fs.existsSync(filePath);
+  } catch {
+    return false;
+  }
+}
+
+async function reconcileStartup() {
+  console.log('[Recorder Worker] Reconciling startup state...');
+  const orphanedMedia = await db.recordedMedia.findMany({
+    where: { status: 'recording' },
+  });
+
+  for (const media of orphanedMedia) {
+    const isAlive = await checkFfmpegRunning(media.filePath);
+    if (!isAlive) {
+      console.log(`[Recorder Worker] Orphaned recording detected for ${media.id}, marking as failed.`);
+      await db.recordedMedia.update({
+        where: { id: media.id },
+        data: { status: 'failed' },
+      });
+    } else {
+      console.log(`[Recorder Worker] Found active detached ffmpeg for ${media.id}.`);
+    }
+  }
+}
+
+async function startRecording(schedule: any) {
+  console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
+
+  const fileName = `${schedule.id}-${Date.now()}.mp4`;
+  const filePath = path.join(RECORDINGS_DIR, fileName);
+
+  const media = await db.recordedMedia.create({
+    data: {
+      userId: schedule.userId,
+      channelId: schedule.channelId,
+      scheduleId: schedule.id,
+      title: schedule.title,
+      filePath: filePath,
+      status: 'recording',
+    },
+  });
+
+  await db.recordingSchedule.update({
+    where: { id: schedule.id },
+    data: { status: 'active' },
+  });
+
+  const tryFfmpeg = (encoder: 'h264_nvenc' | 'libx264'): Promise<boolean> => {
+    return new Promise((resolve) => {
+      console.log(`[Recorder Worker] Attempting FFmpeg with encoder: ${encoder}`);
+      console.log(`[Recorder Worker] Stream URL: ${schedule.channelUrl}`);
+      console.log(`[Recorder Worker] Output file: ${filePath}`);
+
+      const ffmpegArgs = [
+        '-y',
+        '-reconnect', '1',
+        '-reconnect_streamed', '1',
+        '-reconnect_delay_max', '5',
+        '-i', schedule.channelUrl,
+        '-c:v', encoder,
+        '-preset', 'fast',
+        '-c:a', 'aac',
+        '-f', 'mp4',
+        filePath,
+      ];
+
+      console.log(`[Recorder Worker] FFmpeg command: ffmpeg ${ffmpegArgs.join(' ')}`);
+
+      const child = spawn('ffmpeg', ffmpegArgs);
+
+      let initFailed = false;
+      let stderrBuffer = '';
+
+      child.stderr.on('data', (data) => {
+        const output = data.toString();
+        stderrBuffer += output;
+        if (
+          output.includes('Cannot load libnvidia-encode') ||
+          output.includes('No NVENC capable devices found') ||
+          output.includes('Driver does not support the required nvenc API version') ||
+          output.includes('Cannot load nvcuda.dll')
+        ) {
+          initFailed = true;
+        }
+      });
+
+      child.stdout.on('data', (data) => {
+        console.log(`[Recorder Worker] FFmpeg stdout: ${data.toString().trim()}`);
+      });
+
+      child.on('error', (err) => {
+        console.error(`[Recorder Worker] FFmpeg process error: ${err.message}`);
+        console.error(`[Recorder Worker] Is FFmpeg installed and on PATH?`);
+        activeProcesses.delete(schedule.id);
+        resolve(false);
+      });
+
+      child.on('close', async (code) => {
+        if (initFailed && encoder === 'h264_nvenc') {
+          console.log('[Recorder Worker] h264_nvenc failed to initialize. Falling back to libx264.');
+          resolve(false);
+          return;
+        }
+
+        if (code !== 0 && code !== 255) {
+          console.error(`[Recorder Worker] FFmpeg exited with code ${code} for schedule ${schedule.id}`);
+          const lastStderr = stderrBuffer.slice(-500);
+          console.error(`[Recorder Worker] FFmpeg stderr (last 500 chars):\n${lastStderr}`);
+        }
+
+        activeProcesses.delete(schedule.id);
+
+        let finalStatus = 'completed';
+        if (code !== 0 && code !== 255) {
+          finalStatus = 'failed';
+        }
+
+        let fileSize = BigInt(0);
+        if (fs.existsSync(filePath)) {
+          fileSize = BigInt(fs.statSync(filePath).size);
+        }
+
+        await db.recordedMedia.update({
+          where: { id: media.id },
+          data: { status: finalStatus, fileSize, encoderUsed: encoder },
+        });
+
+        await db.recordingSchedule.update({
+          where: { id: schedule.id },
+          data: { status: finalStatus },
+        });
+
+        console.log(`[Recorder Worker] Recording finished for ${schedule.id} with status ${finalStatus} (exit code: ${code})`);
+        resolve(encoder === 'h264_nvenc' ? false : true);
+      });
+
+      setTimeout(() => {
+        if (!initFailed && child.exitCode === null) {
+          console.log(`[Recorder Worker] FFmpeg is running successfully with ${encoder}. Recording in progress...`);
+          activeProcesses.set(schedule.id, child);
+          db.recordedMedia.update({
+            where: { id: media.id },
+            data: { encoderUsed: encoder },
+          }).catch(console.error);
+          resolve(true);
+        }
+      }, 5000);
+    });
+  };
+
+  const nvencSuccess = await tryFfmpeg('h264_nvenc');
+  if (!nvencSuccess) {
+    await tryFfmpeg('libx264');
+  }
+}
+
+async function checkSchedules() {
+  const now = new Date();
+  console.log(`[Recorder Worker] [${now.toISOString()}] Checking schedules...`);
+
+  const pendingSchedules = await db.recordingSchedule.findMany({
+    where: {
+      status: 'pending',
+      start: { lte: now },
+      end: { gt: now },
+    },
+  });
+
+  if (pendingSchedules.length > 0) {
+    console.log(`[Recorder Worker] Found ${pendingSchedules.length} pending schedules to start.`);
+  }
+
+  for (const schedule of pendingSchedules) {
+    if (activeProcesses.size >= MAX_CONCURRENT_FFMPEG) {
+      console.log(`[Recorder Worker] Max concurrent FFmpeg processes reached (${MAX_CONCURRENT_FFMPEG}). Deferring schedule ${schedule.id}.`);
+      break;
+    }
+
+    if (!activeProcesses.has(schedule.id)) {
+      startRecording(schedule).catch((err) => {
+        console.error(`[Recorder Worker] Failed to start recording for ${schedule.id}:`, err);
+      });
+    } else {
+      console.log(`[Recorder Worker] Schedule ${schedule.id} is already actively recording.`);
+    }
+  }
+
+  const activeJobs = await db.recordingSchedule.findMany({
+    where: {
+      status: 'active',
+      end: { lte: now },
+    },
+  });
+
+  if (activeJobs.length > 0) {
+    console.log(`[Recorder Worker] Found ${activeJobs.length} active jobs to check for completion.`);
+  }
+
+  for (const job of activeJobs) {
+    const proc = activeProcesses.get(job.id);
+    if (proc) {
+      console.log(`[Recorder Worker] Stopping recording for ${job.id} (Scheduled end time reached).`);
+      proc.kill('SIGINT');
+      activeProcesses.delete(job.id);
+    } else {
+      console.log(`[Recorder Worker] Job ${job.id} is active in DB but no local process found (might have finished).`);
+    }
+  }
+}
+
+export function startRecorderWorker(): () => void {
+  console.log('[Recorder Worker] Starting...');
+  reconcileStartup();
+
+  const interval = setInterval(checkSchedules, 60_000);
+  checkSchedules();
+
+  console.log(`[Recorder Worker] Started (max concurrent: ${MAX_CONCURRENT_FFMPEG})`);
+
+  return () => {
+    clearInterval(interval);
+    for (const [, proc] of activeProcesses) {
+      try {
+        proc.kill('SIGINT');
+      } catch {
+        // Process may already be dead
+      }
+    }
+    activeProcesses.clear();
+    console.log('[Recorder Worker] Stopped.');
+  };
+}
+
+export function stopRecorderWorker() {
+  for (const [, proc] of activeProcesses) {
+    try {
+      proc.kill('SIGINT');
+    } catch {
+      // Process may already be dead
+    }
+  }
+  activeProcesses.clear();
+  console.log('[Recorder Worker] Stopped.');
+}
