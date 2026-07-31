@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth/next';
+import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
 import { isKnownWritableChannel, recordBrokenReport } from '@/lib/channel-stats-service';
@@ -57,6 +59,11 @@ export async function GET(req: NextRequest) {
 
 // Update channel reliability (called from frontend on playback issues)
 export async function POST(req: NextRequest) {
+  const session = await getServerSession(authOptions);
+  if (!session || !session.user?.id) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const validation = reliabilityReportSchema.safeParse(await req.json());
 
@@ -100,9 +107,9 @@ export async function POST(req: NextRequest) {
         channelUrl,
         channelSource,
       issueType: issue,
-      reporterType: 'SYSTEM_AUTO',
-      userId: null,
-      description: 'Automatic report from player',
+      reporterType: 'USER_MANUAL',
+      userId: session.user.id,
+      description: 'Report from authenticated user',
     });
 
     return NextResponse.json({ success: true, stats });

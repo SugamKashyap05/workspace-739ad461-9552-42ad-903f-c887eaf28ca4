@@ -6,6 +6,13 @@ import { db } from "./db";
 import bcrypt from "bcryptjs";
 import { getSystemConfig } from "@/lib/config";
 
+if (!process.env.NEXTAUTH_SECRET) {
+  throw new Error(
+    'NEXTAUTH_SECRET environment variable is required. ' +
+    'Set it to a cryptographically random string (>=32 characters).'
+  );
+}
+
 export const authOptions: NextAuthOptions = {
     adapter: PrismaAdapter(db),
     session: {
@@ -83,5 +90,5 @@ export const authOptions: NextAuthOptions = {
         }
     },
     debug: process.env.NODE_ENV === "development",
-    secret: process.env.NEXTAUTH_SECRET || "supersecret-dev-secret",
+    secret: process.env.NEXTAUTH_SECRET!,
 };

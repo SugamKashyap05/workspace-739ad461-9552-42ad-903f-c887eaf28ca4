@@ -37,7 +37,7 @@ export function LoginForm() {
             });
 
             if (result?.error) {
-                setError('Invalid credentials. For demo, check the console or use demo@example.com / password.');
+                setError('Invalid credentials. Please try again.');
                 setLoading(false);
             } else {
                 router.push(callbackUrl);

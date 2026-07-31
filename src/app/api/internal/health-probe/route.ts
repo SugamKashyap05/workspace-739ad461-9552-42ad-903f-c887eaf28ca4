@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { runChannelHealthProbe } from '@/lib/channel-health-service';
 
 function isAuthorized(req: NextRequest) {
@@ -9,7 +10,10 @@ function isAuthorized(req: NextRequest) {
     return false;
   }
 
-  return provided === expected;
+  const expectedBuf = Buffer.from(expected);
+  const providedBuf = Buffer.from(provided);
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
 export async function GET(req: NextRequest) {
