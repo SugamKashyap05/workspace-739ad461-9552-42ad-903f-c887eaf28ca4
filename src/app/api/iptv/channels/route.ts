@@ -61,8 +61,8 @@ async function attachChannelState(channels: ExtendedChannel[]): Promise<Extended
     health.map((item) => [
       `${item.channelId}:${item.channelSource}`,
       {
-        healthStatus: item.lastStatus,
-        healthErrorType: item.lastErrorType,
+        lastStatus: item.lastStatus,
+        lastErrorType: item.lastErrorType,
         isSoftDisabled: item.isSoftDisabled,
         lastProbeAt: item.lastProbeAt,
       },
