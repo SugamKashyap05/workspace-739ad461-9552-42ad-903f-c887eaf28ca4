@@ -49,9 +49,14 @@ model User {
   password      String?   // For credentials provider
   accounts      Account[]
   sessions      Session[]
+  recordingSchedules RecordingSchedule[]
+  recordedMedia      RecordedMedia[]
+  seriesRecordings SeriesRecording[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   role          String    @default("USER") // "USER" or "ADMIN"
+  profileName   String?
+  profileAvatar String?
 }
 
 model VerificationToken {
@@ -177,4 +182,95 @@ model SystemLog {
   message   String
   timestamp DateTime @default(now())
   source    String   // "main" | "admin"
+}
+
+model EpgProgram {
+  id          String   @id @default(cuid())
+  channelId   String
+  showId      String?
+  show        Show?    @relation(fields: [showId], references: [id])
+  title       String
+  description String?
+  start       DateTime
+  end         DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([channelId, start, end])
+}
+
+model RecordingSchedule {
+  id                String   @id @default(cuid())
+  userId            String
+  channelId         String
+  channelUrl        String
+  programId         String?  // Optional link to EpgProgram
+  title             String
+  start             DateTime
+  end               DateTime
+  concurrencyPolicy String   @default("prioritize_recording")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  status            String   @default("pending") // pending | active | completed | failed
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RecordedMedia {
+  id                String   @id @default(cuid())
+  userId            String
+  channelId         String
+  scheduleId        String?
+  title             String
+  filePath          String
+  fileSize          BigInt?
+  duration          Int?     // in seconds
+  status            String   // recording | completed | failed | interrupted
+  encoderUsed       String?  // h264_nvenc | libx264
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Show {
+  id          String    @id @default(cuid())
+  tvgId       String?   @unique
+  name        String
+  description String?
+  genre       String
+  network     String?
+  logo        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  programs    EpgProgram[]
+  episodes    Episode[]
+  seriesRecordings SeriesRecording[]
+}
+
+model Episode {
+  id          String   @id @default(cuid())
+  showId      String
+  show        Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  season      Int?
+  episode     Int?
+  airDate     DateTime
+  duration    Int?    // seconds
+  tvgId       String?
+  createdAt   DateTime @default(now())
+}
+
+model SeriesRecording {
+  id          String   @id @default(cuid())
+  userId      String
+  showId      String
+  show        Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+  status      String   @default("active")
+  maxEpisodes Int      @default(0)
+  quality     String   @default("auto")
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, showId])
 }

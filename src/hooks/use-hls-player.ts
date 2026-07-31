@@ -1,6 +1,6 @@
 'use client';
 
-import { MutableRefObject, useEffect, useRef } from 'react';
+import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import Hls, { ErrorData } from 'hls.js';
 
 export type HlsFailureCategory =
@@ -16,6 +16,13 @@ export interface HlsStreamAttempt {
   channelName: string;
   url: string;
   source: string;
+}
+
+export interface SubtitleTrack {
+  kind: string;
+  language: string;
+  label: string;
+  src: string;
 }
 
 interface DvrWindow {
@@ -99,6 +106,7 @@ export function useHlsPlayer({
 }: UseHlsPlayerOptions) {
   const hlsRef = useRef<Hls | null>(null);
   const networkRecoveryCountRef = useRef(0);
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const callbacksRef = useRef({
     onAutoplayBlocked,
     onPlaybackError,
@@ -179,6 +187,16 @@ export function useHlsPlayer({
             }
           }
           playVideo();
+        });
+
+        hls.on(Hls.Events.SUBTITLE_TRACKS_FOUND, (_event, data) => {
+          const tracks = (data.subtitleTracks || []).map((track: any) => ({
+            kind: track.kind || 'subtitle',
+            language: track.language || track.lang || 'unknown',
+            label: track.name || track.label || track.language || 'Unknown',
+            src: track.url || '',
+          }));
+          setSubtitleTracks(tracks);
         });
 
         hls.on('hlsBufferStalled' as any, () => {
@@ -265,6 +283,7 @@ export function useHlsPlayer({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      setSubtitleTracks([]);
     };
   }, [
     isLowLatency,
@@ -274,5 +293,5 @@ export function useHlsPlayer({
     videoRef,
   ]);
 
-  return { hlsRef };
+  return { hlsRef, subtitleTracks };
 }

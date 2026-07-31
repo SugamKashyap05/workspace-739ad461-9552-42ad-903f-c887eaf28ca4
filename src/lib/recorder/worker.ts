@@ -2,6 +2,7 @@ import { spawn, ChildProcess } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { db } from '@/lib/db';
+import { ensureSeriesSchedules } from '@/lib/series-recording';
 
 const MAX_CONCURRENT_FFMPEG = 3;
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
@@ -239,6 +240,11 @@ let recorderInterval: ReturnType<typeof setInterval> | null = null;
 export function startRecorderWorker(): () => void {
   console.log('[Recorder Worker] Starting...');
   reconcileStartup();
+
+  // Ensure series recording schedules are created for active series recordings
+  ensureSeriesSchedules().catch((err) => {
+    console.error('[Recorder Worker] Error ensuring series schedules:', err);
+  });
 
   recorderInterval = setInterval(checkSchedules, 60_000);
   checkSchedules();

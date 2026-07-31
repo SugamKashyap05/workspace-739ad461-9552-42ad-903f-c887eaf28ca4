@@ -80,6 +80,19 @@ export const authOptions: NextAuthOptions = {
                 // @ts-ignore
                 session.user.id = token.sub;
             }
+            // Include profile fields in the session user
+            if (session.user?.id) {
+                const user = await db.user.findUnique({
+                    where: { id: session.user.id },
+                    select: { profileName: true, profileAvatar: true },
+                });
+                if (user) {
+                    // @ts-ignore
+                    session.user.profileName = user.profileName;
+                    // @ts-ignore
+                    session.user.profileAvatar = user.profileAvatar;
+                }
+            }
             return session;
         },
         async jwt({ token, user }) {

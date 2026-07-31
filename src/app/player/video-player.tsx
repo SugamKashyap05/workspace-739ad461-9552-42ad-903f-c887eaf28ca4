@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,7 +19,7 @@ import {
   Database,
   Star,
 } from 'lucide-react';
-import type { ExtendedChannel, StreamAttempt, QualityValue } from './types';
+import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
@@ -57,6 +57,12 @@ interface VideoPlayerProps {
   playbackError: string | null;
   sleepTimer: number | null;
   selectedQuality: QualityValue;
+  onQualityChange?: (q: QualityValue) => void;
+  playbackSpeed: number;
+  onPlaybackSpeedChange?: (speed: number) => void;
+  subtitleTracks: SubtitleTrack[];
+  activeSubtitleTrack: string | null;
+  onSubtitleToggle: (trackId: string | null) => void;
   isLowLatency: boolean;
   currentStreamAttempt: StreamAttempt | null;
   activeStreamAttempt: StreamAttempt | null;
@@ -84,6 +90,12 @@ function VideoPlayer({
   playbackError,
   sleepTimer,
   selectedQuality,
+  onQualityChange,
+  playbackSpeed,
+  onPlaybackSpeedChange,
+  subtitleTracks,
+  activeSubtitleTrack,
+  onSubtitleToggle,
   isLowLatency,
   currentStreamAttempt,
   activeStreamAttempt,
@@ -116,6 +128,13 @@ function VideoPlayer({
   const getCurrentSource = () => {
     return activeStreamAttempt?.source || selectedChannel?.source || 'iptv-org';
   };
+
+  // Apply playback speed to the video element
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed, videoRef]);
 
   return (
     <Card>
@@ -240,6 +259,51 @@ function VideoPlayer({
                   <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-white animate-pulse' : 'bg-gray-400'}`} />
                   LIVE
                 </Button>
+
+                <Select value={selectedQuality} onValueChange={(val) => onQualityChange?.(val as QualityValue)}>
+                  <SelectTrigger className="w-24 h-8 bg-black/50 text-white border-white/20">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto</SelectItem>
+                    <SelectItem value="360p">360p</SelectItem>
+                    <SelectItem value="480p">480p</SelectItem>
+                    <SelectItem value="720p">720p</SelectItem>
+                    <SelectItem value="1080p">1080p</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {/* Playback Speed Button */}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 px-2 bg-black/50 text-white border-white/20 text-xs font-mono hover:bg-white/20"
+                  onClick={() => {
+                    const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+                    const currentIndex = speeds.indexOf(playbackSpeed);
+                    const nextIndex = (currentIndex + 1) % speeds.length;
+                    onPlaybackSpeedChange?.(speeds[nextIndex]);
+                  }}
+                >
+                  {playbackSpeed}x
+                </Button>
+
+                {/* Subtitle Toggle */}
+                {subtitleTracks.length > 0 && (
+                  <Select value={activeSubtitleTrack || ''} onValueChange={(val) => onSubtitleToggle(val || null)}>
+                    <SelectTrigger className="w-20 h-8 bg-black/50 text-white border-white/20">
+                      <SelectValue placeholder="CC" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="">Off</SelectItem>
+                      {subtitleTracks.map((track) => (
+                        <SelectItem key={track.src + track.language} value={track.src}>
+                          {track.label} ({track.language})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
 
                 <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/20 text-white" onClick={onToggleFullscreen}>
                   <Tv className="h-5 w-5" />

@@ -2,6 +2,13 @@ export type TabValue = 'all' | 'favorites' | 'history' | 'trending' | 'episodes'
 export type QualityValue = 'auto' | '360p' | '480p' | '720p' | '1080p';
 export type SelectorSourceValue = 'iptv-org' | 'free-tv' | 'legal-plus' | 'all';
 
+export interface SubtitleTrack {
+  kind: string;
+  language: string;
+  label: string;
+  src: string;
+}
+
 import type { IPTVSource } from '@/lib/iptv-sources/types';
 
 export interface ExtendedChannel {

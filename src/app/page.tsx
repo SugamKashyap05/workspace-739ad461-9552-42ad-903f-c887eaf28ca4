@@ -23,6 +23,7 @@ import {
   Flag,
   Database,
   Star,
+  Layout,
 } from 'lucide-react';
 import { formatTimestamp } from '@/lib/format-utils';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
@@ -32,6 +33,7 @@ import { VideoPlayer } from '@/app/player';
 import { ChannelList } from '@/app/player';
 import { RecordingControl } from '@/app/player';
 import { useRecordingControl } from '@/app/player';
+import HelpModal from '@/app/player/help-modal';
 import type { TabValue, QualityValue, SelectorSourceValue, ExtendedChannel, StreamAttempt } from '@/app/player/types';
 
 const MAX_NETWORK_RECOVERY_ATTEMPTS = 2;
@@ -83,6 +85,8 @@ export default function IPTVPlayer() {
   const [epgData, setEpgData] = useState<Record<string, EPGProgram>>({});
   const [isAutoplayBlocked, setIsAutoplayBlocked] = useState(false);
   const [isLowLatency, setIsLowLatency] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [activeSubtitleTrack, setActiveSubtitleTrack] = useState<string | null>(null);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
   const [activeStreamAttempt, setActiveStreamAttempt] = useState<StreamAttempt | null>(null);
@@ -101,6 +105,7 @@ export default function IPTVPlayer() {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackSessionIdRef = useRef(0);
@@ -110,7 +115,7 @@ export default function IPTVPlayer() {
     () => selectedChannel ? resolveStreamAttempt(selectedChannel, currentStreamIndex) : null,
     [selectedChannel, currentStreamIndex]
   );
-  const { hlsRef } = useHlsPlayer({
+  const { hlsRef, subtitleTracks } = useHlsPlayer({
     videoRef,
     streamAttempt: currentStreamAttempt,
     selectedQuality,
@@ -166,6 +171,12 @@ export default function IPTVPlayer() {
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
   }, []);
+
+  // Reset playback speed and subtitle track on channel change
+  useEffect(() => {
+    setPlaybackSpeed(1);
+    setActiveSubtitleTrack(null);
+  }, [selectedChannel]);
 
   // Fetch playlist on mount, source, and country change
   useEffect(() => {
@@ -313,6 +324,18 @@ export default function IPTVPlayer() {
             toast({ title: newVal ? "Low Latency Mode: ON" : "Low Latency Mode: OFF", description: "Stream will reload to apply buffering settings.", duration: 3000 });
             return newVal;
           });
+          break;
+        case 's':
+          setPlaybackSpeed(prev => {
+            const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+            const idx = speeds.indexOf(prev);
+            const next = speeds[(idx + 1) % speeds.length];
+            toast({ title: `Speed: ${next}x`, duration: 1500 });
+            return next;
+          });
+          break;
+        case '?':
+          setShowShortcutsHelp(prev => !prev);
           break;
       }
     };
@@ -693,6 +716,14 @@ export default function IPTVPlayer() {
                 </Link>
               </Button>
 
+              {/* EPG Grid */}
+              <Button asChild variant="outline" size="sm">
+                <Link href="/epg-grid">
+                  <Layout className="h-4 w-4" />
+                  EPG Grid
+                </Link>
+              </Button>
+
               {/* Source Selector */}
               <Select value={selectedSource} onValueChange={(v) => setSelectedSource(v as SelectorSourceValue)}>
                 <SelectTrigger className="w-40">
@@ -761,6 +792,12 @@ export default function IPTVPlayer() {
               playbackError={playbackError}
               sleepTimer={sleepTimer}
               selectedQuality={selectedQuality}
+              onQualityChange={setSelectedQuality}
+              playbackSpeed={playbackSpeed}
+              onPlaybackSpeedChange={setPlaybackSpeed}
+              subtitleTracks={subtitleTracks}
+              activeSubtitleTrack={activeSubtitleTrack}
+              onSubtitleToggle={setActiveSubtitleTrack}
               isLowLatency={isLowLatency}
               currentStreamAttempt={currentStreamAttempt}
               activeStreamAttempt={activeStreamAttempt}
@@ -902,6 +939,12 @@ export default function IPTVPlayer() {
 
       {/* RecordingControl */}
       <RecordingControl />
+
+      {/* Keyboard Shortcuts Help */}
+      <HelpModal
+        open={showShortcutsHelp}
+        onOpenChange={setShowShortcutsHelp}
+      />
 
       {/* Footer */}
       <footer className="border-t py-4 mt-auto bg-card">

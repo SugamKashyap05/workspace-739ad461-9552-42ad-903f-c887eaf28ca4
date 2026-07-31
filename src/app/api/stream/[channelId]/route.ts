@@ -131,6 +131,8 @@ export async function GET(
     }
   }
 
+  const resolvedParams = await params;
+
   try {
     const { content, contentType } = await fetchManifest(streamUrl, source);
 
@@ -144,7 +146,7 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error(`[Stream Proxy] Error fetching stream for channel ${params.channelId}:`, error);
+    console.error(`[Stream Proxy] Error fetching stream for channel ${resolvedParams.channelId}:`, error);
     return NextResponse.json(
       { error: 'Failed to fetch stream manifest', details: error instanceof Error ? error.message : 'Unknown error' },
       { status: 502 },

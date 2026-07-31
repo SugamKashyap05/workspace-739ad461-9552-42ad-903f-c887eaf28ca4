@@ -31,14 +31,22 @@ export async function fetchEPG(countryCode: string): Promise<Record<string, EPGP
     // Common overrides:
     if (countryCode === 'gb') countryCode = 'uk';
 
-    const url = `https://iptv-org.github.io/epg/guides/${countryCode}.xml.gz`;
+    let url = `https://iptv-org.github.io/epg/guides/${countryCode}.xml.gz`;
 
     try {
-        const response = await fetch(url);
+        let response = await fetch(url);
+
         if (!response.ok) {
-            // Fallback or error
-            console.warn(`EPG not found for ${countryCode} at ${url}`);
-            return {};
+            // Fallback to mjh.nz PlutoTV US guide which is highly reliable for US channels
+            if (countryCode === 'us') {
+                url = 'https://i.mjh.nz/PlutoTV/us.xml.gz';
+                response = await fetch(url);
+            }
+            
+            if (!response.ok) {
+                console.warn(`EPG not found for ${countryCode} at ${url}`);
+                return {};
+            }
         }
 
         const arrayBuffer = await response.arrayBuffer();

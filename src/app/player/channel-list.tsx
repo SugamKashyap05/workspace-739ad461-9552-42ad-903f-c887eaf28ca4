@@ -26,6 +26,7 @@ import {
   Play,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import type { ExtendedChannel, StreamAttempt, TabValue, QualityValue, SelectorSourceValue } from './types';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
@@ -550,6 +551,42 @@ function ChannelList({
 
             <TabsContent value="episodes" className="mt-4 flex-1">
               <ScrollArea className="h-[400px]">
+                {episodes.length > 0 && (
+                  <div className="flex justify-end px-2 pb-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={async () => {
+                        if (!selectedChannel) return;
+                        try {
+                          const res = await fetch('/api/dvr/schedule', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              channelId: selectedChannel.id,
+                              channelUrl: selectedChannel.url,
+                              title: selectedChannel.name,
+                              start: new Date().toISOString(),
+                              end: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+                              recordSeries: true,
+                              concurrencyPolicy: 'prioritize_recording',
+                            }),
+                          });
+                          if (res.ok) {
+                            toast({ title: 'Series Recording', description: 'Upcoming episodes will be recorded.' });
+                          } else {
+                            toast({ title: 'Error', description: 'Failed to set up series recording.', variant: 'destructive' });
+                          }
+                        } catch (e) {
+                          console.error(e);
+                        }
+                      }}
+                    >
+                      Record Series
+                    </Button>
+                  </div>
+                )}
                 {episodes.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {episodes.map((episode) => (
@@ -568,11 +605,20 @@ function ChannelList({
                             variant="secondary"
                             className="h-6 text-xs px-2"
                             onClick={async () => {
+                              if (!selectedChannel) return;
                               try {
                                 const res = await fetch('/api/dvr/schedule', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ programId: episode.id, concurrencyPolicy: 'prioritize_recording' })
+                                  body: JSON.stringify({
+                                    channelId: selectedChannel.id,
+                                    channelUrl: selectedChannel.url,
+                                    programId: episode.id,
+                                    title: episode.title,
+                                    start: episode.start,
+                                    end: episode.stop || episode.end,
+                                    concurrencyPolicy: 'prioritize_recording',
+                                  })
                                 });
                                 if (res.ok) {
                                   toast({ title: 'Recording Scheduled', description: 'Episode added to DVR.' });

@@ -4,7 +4,7 @@ export const channelIdSchema = z
     .string()
     .min(1, 'Channel ID is required')
     .max(160, 'Channel ID is too long')
-    .regex(/^[A-Za-z0-9_:\-.]+$/, 'Channel ID contains unsupported characters');
+    .regex(/^[A-Za-z0-9_:@\-./]+$/, 'Channel ID contains unsupported characters');
 
 export const activeChannelSourceSchema = z.enum(['iptv-org', 'free-tv', 'legal-plus']);
 
