@@ -58,8 +58,8 @@ interface ExtendedChannel {
   source: IPTVSource;
   reliabilityScore?: number;
   brokenReports?: number;
-  healthStatus?: string;
-  healthErrorType?: string | null;
+  lastStatus?: string;
+  lastErrorType?: string | null;
   isSoftDisabled?: boolean;
   lastProbeAt?: string | Date | null;
   alternatives?: ExtendedChannel[];
