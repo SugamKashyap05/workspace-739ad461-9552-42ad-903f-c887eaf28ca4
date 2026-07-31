@@ -24,6 +24,7 @@ import {
   Database,
   Star,
   Layout,
+  Sparkles,
 } from 'lucide-react';
 import { formatTimestamp } from '@/lib/format-utils';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
@@ -78,6 +79,7 @@ export default function IPTVPlayer() {
   const [favorites, setFavorites] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [trending, setTrending] = useState<any[]>([]);
+  const [recommendations, setRecommendations] = useState<any[]>([]);
   const [episodes, setEpisodes] = useState<any[]>([]);
   const [showBroken, setShowBroken] = useState(false);
 
@@ -191,6 +193,7 @@ export default function IPTVPlayer() {
     if (session?.user) {
       fetchFavorites();
       fetchHistory();
+      fetchRecommendations();
     }
   }, [session]);
 
@@ -508,6 +511,18 @@ export default function IPTVPlayer() {
       }
     } catch (error) {
       console.error('Error fetching trending:', error);
+    }
+  };
+
+  const fetchRecommendations = async () => {
+    try {
+      const response = await fetch('/api/recommendations');
+      if (response.ok) {
+        const data = await response.json();
+        setRecommendations(data);
+      }
+    } catch (error) {
+      console.error('Error fetching recommendations:', error);
     }
   };
 
@@ -882,6 +897,47 @@ export default function IPTVPlayer() {
                             <Star className="h-3 w-3" />
                             {item.favoriteCount}
                           </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </ScrollArea>
+              </div>
+            )}
+
+            {/* Recommended For You */}
+            {recommendations.length > 0 && (
+              <div className="mt-6">
+                <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
+                  <Sparkles className="h-5 w-5" /> Recommended For You
+                </h3>
+                <ScrollArea className="w-full">
+                  <div className="flex gap-3 pb-2">
+                    {recommendations.map((item, index) => (
+                      <Card
+                        key={`${item.type}-${item.channelId || item.title}`}
+                        className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
+                        onClick={() => {
+                          if (item.type === 'channel' && playlist?.channels) {
+                            const channel = playlist.channels.find((ch: any) => ch.id === item.channelId);
+                            if (channel) setSelectedChannel(channel);
+                          } else if (item.type === 'program' && item.channelId) {
+                            const channel = playlist?.channels.find((ch: any) => ch.id === item.channelId);
+                            if (channel) setSelectedChannel(channel);
+                          }
+                        }}
+                      >
+                        <CardContent className="p-4">
+                          <div className="flex items-center gap-2 mb-2">
+                            <Badge className="text-xs">{item.type === 'program' ? 'Live' : 'Recomm.'}</Badge>
+                          </div>
+                          <p className="font-medium text-sm truncate">{item.channelName || item.title}</p>
+                          {item.startTime && (
+                            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                              <Play className="h-3 w-3" />
+                              {new Date(item.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </div>
+                          )}
                         </CardContent>
                       </Card>
                     ))}
