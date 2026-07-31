@@ -39,13 +39,6 @@ bun install
 echo "🔨 构建 Next.js 应用..."
 bun run build
 
-# 将所有构建产物复制到临时构建目录到 $BUILD_DIR"
-    cp "$SCRIPT_DIR/mini-services-start.sh" "$BUILD_DIR/mini-services-start.sh"
-    chmod +x "$BUILD_DIR/mini-services-start.sh"
-else
-    echo "ℹ️  mini-services 目录不存在，跳过"
-fi
-
 # 将所有构建产物复制到临时构建目录
 echo "📦 收集构建产物到 $BUILD_DIR..."
 
