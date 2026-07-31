@@ -9,33 +9,35 @@ This is an IPTV streaming platform built with Next.js 16 (App Router) and TypeSc
 ## Key Commands
 
 ```bash
-# Install dependencies (uses bun)
-bun install
+# Install dependencies
+npm install
 
-# Start development server (port 1919)
-bun run dev
+# Start development server (port 1919) — uses npx tsx to run server.ts
+npm run dev
 
 # Build for production
-bun run build
+npm run build
 
-# Start production server (port 1919)
-bun start
+# Start production server (port 1919) — uses npx tsx to run server.ts
+npm start
 
 # Lint
-bun run lint
+npm run lint
 
 # Database: push schema changes
-bun run db:push
+npm run db:push
 
 # Database: generate Prisma client
-bun run db:generate
+npm run db:generate
 
 # Database: run migrations
-bun run db:migrate
+npm run db:migrate
 
 # Health probe (requires HEALTH_PROBE_SECRET env var)
 node scripts/health-probe.mjs
 ```
+
+The dev/start scripts invoke `npx tsx server.ts` which starts the integrated in-process workers (FFmpeg recorder + EPG sync) and spawns Next.js as a child process. Bun is NOT required.
 
 ## Architecture
 
