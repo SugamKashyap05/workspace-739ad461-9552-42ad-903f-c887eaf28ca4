@@ -37,10 +37,13 @@ import {
   Shield,
   ZapOff,
   CheckCircle,
+  ListVideo,
+  Circle,
 } from 'lucide-react';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
+import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 
-type TabValue = 'all' | 'favorites' | 'history' | 'trending';
+type TabValue = 'all' | 'favorites' | 'history' | 'trending' | 'episodes';
 type QualityValue = 'auto' | '360p' | '480p' | '720p' | '1080p';
 type SelectorSourceValue = 'iptv-org' | 'free-tv' | 'legal-plus' | 'all';
 
@@ -114,6 +117,7 @@ export default function IPTVPlayer() {
   const [favorites, setFavorites] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [trending, setTrending] = useState<any[]>([]);
+  const [episodes, setEpisodes] = useState<any[]>([]);
   const [showBroken, setShowBroken] = useState(false);
 
   const [channelReliability, setChannelReliability] = useState<any>(null);
@@ -125,7 +129,7 @@ export default function IPTVPlayer() {
   const [activeStreamAttempt, setActiveStreamAttempt] = useState<StreamAttempt | null>(null);
 
   const { toast } = useToast();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
 
   // Advanced Player State
   const [volume, setVolume] = useState(1);
@@ -387,7 +391,7 @@ export default function IPTVPlayer() {
         setIsRetrying(true);
         toast({
           title: "Stream Issue Detected",
-          description: `Switching to alternative source: ${getSourceName(nextSource)}...`,
+          description: `Switching to alternative source: ${getLegacyAwareSourceName(nextSource)}...`,
           duration: 3000,
         });
 
@@ -525,6 +529,24 @@ export default function IPTVPlayer() {
     }
   };
 
+  const fetchEpisodes = async (channelId: string) => {
+    try {
+      const response = await fetch(`/api/epg/${channelId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setEpisodes(data);
+      }
+    } catch (error) {
+      console.error('Error fetching episodes:', error);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedChannel) {
+      fetchEpisodes(selectedChannel.id);
+    }
+  }, [selectedChannel]);
+
   const fetchEPG = async () => {
     try {
       if (selectedCountry === 'all') return;
@@ -660,6 +682,44 @@ export default function IPTVPlayer() {
     }
   };
 
+  const handleRecordChannel = async (channelId: string, channelName: string, channelUrl: string) => {
+    if (status !== 'authenticated') {
+      toast({ title: 'Authentication Required', description: 'Please sign in to record streams.', variant: 'destructive' });
+      return;
+    }
+    
+    try {
+      const now = new Date();
+      const end = new Date(now.getTime() + 2 * 60 * 60 * 1000); // default 2 hours
+      const programId = `manual-${now.getTime()}`;
+      
+      const res = await fetch('/api/dvr/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          channelId,
+          channelUrl,
+          programId,
+          title: `${channelName} (Live Recording)`,
+          start: now.toISOString(),
+          end: end.toISOString(),
+          concurrencyPolicy: 'prioritize_recording' 
+        })
+      });
+      
+      const data = await res.json();
+      
+      if (res.ok) {
+        toast({ title: 'Recording Scheduled', description: `Scheduled ${channelName} for 2 hours. It will begin shortly.` });
+      } else {
+        toast({ title: 'Error', description: data.error || 'Failed to schedule recording.', variant: 'destructive' });
+      }
+    } catch(e) {
+      console.error(e);
+      toast({ title: 'Error', description: 'Failed to schedule recording.', variant: 'destructive' });
+    }
+  };
+
   const isFavorite = (channelId: string) => {
     return favorites.some(fav => fav.channelId === channelId);
   };
@@ -677,17 +737,6 @@ export default function IPTVPlayer() {
     if (diffHours < 24) return `${diffHours}h ago`;
     if (diffDays < 7) return `${diffDays}d ago`;
     return d.toLocaleDateString();
-  };
-
-  const getSourceName = (source: IPTVSource): string => {
-    const names: Record<IPTVSource, string> = {
-      'iptv-org': 'IPTV-org',
-      'free-tv': 'Free-TV',
-      'legal-plus': 'Legal Plus',
-      'world-iptv': 'World-IPTV (Legacy)',
-      'all': 'All Sources',
-    };
-    return names[source];
   };
 
   const getReliabilityColor = (score: number): string => {
@@ -971,7 +1020,7 @@ export default function IPTVPlayer() {
                           )}
                           {selectedChannel?.alternatives && selectedChannel.alternatives.length > 0 && (
                             <p className="text-xs mt-2 opacity-75">
-                              Try alternative source: {getSourceName(selectedChannel.alternatives[0].source)}
+                              Try alternative source: {getLegacyAwareSourceName(selectedChannel.alternatives[0].source)}
                             </p>
                           )}
                         </div>
@@ -1012,7 +1061,7 @@ export default function IPTVPlayer() {
                             <h2 className="text-xl font-semibold truncate">{selectedChannel.name}</h2>
                             <Badge variant={currentStreamIndex > 0 ? "secondary" : "outline"} className="text-xs">
                               <Database className="h-3 w-3 mr-1" />
-                              {getSourceName(getCurrentSource())}
+                              {getLegacyAwareSourceName(getCurrentSource())}
                               {currentStreamIndex > 0 && " (Alt)"}
                             </Badge>
 
@@ -1133,7 +1182,7 @@ export default function IPTVPlayer() {
                               className="flex items-center gap-1"
                             >
                               <Database className="h-3 w-3" />
-                              {getSourceName(alt.source)}
+                              {getLegacyAwareSourceName(alt.source)}
                             </Button>
                           ))}
                         </div>
@@ -1213,16 +1262,19 @@ export default function IPTVPlayer() {
               <CardContent className="p-4 h-full flex flex-col">
                 {/* Tabs */}
                 <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabValue)} className="w-full">
-                  <TabsList className="grid w-full grid-cols-4">
-                    <TabsTrigger value="all" className="text-xs">All</TabsTrigger>
-                    <TabsTrigger value="favorites" className="text-xs">
+                  <TabsList className="grid w-full grid-cols-5">
+                    <TabsTrigger value="all" className="text-xs px-1">All</TabsTrigger>
+                    <TabsTrigger value="favorites" className="text-xs px-1">
                       <Star className="h-3 w-3 mr-1" /> Fav
                     </TabsTrigger>
-                    <TabsTrigger value="history" className="text-xs">
+                    <TabsTrigger value="history" className="text-xs px-1">
                       <Clock className="h-3 w-3 mr-1" /> Hist
                     </TabsTrigger>
-                    <TabsTrigger value="trending" className="text-xs">
+                    <TabsTrigger value="trending" className="text-xs px-1">
                       <TrendingUp className="h-3 w-3 mr-1" /> Trend
+                    </TabsTrigger>
+                    <TabsTrigger value="episodes" className="text-xs px-1">
+                      <ListVideo className="h-3 w-3 mr-1" /> EPG
                     </TabsTrigger>
                   </TabsList>
 
@@ -1379,7 +1431,7 @@ export default function IPTVPlayer() {
                                   <div className="flex items-center gap-1 mt-1">
                                     {/* Source Badge */}
                                     <Badge variant="outline" className="text-[10px] px-1 py-0">
-                                      {getSourceName(channel.source)}
+                                      {getLegacyAwareSourceName(channel.source)}
                                     </Badge>
                                     {channel.category && (
                                       <p className="text-xs opacity-75 truncate">
@@ -1395,10 +1447,23 @@ export default function IPTVPlayer() {
                                     </div>
                                   )}
                                 </div>
-                                <Star
-                                  className={`h-4 w-4 ${isFavorite(channel.id) ? 'fill-yellow-400 text-yellow-400' : ''
-                                    }`}
-                                />
+                                <div className="flex items-center gap-2">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRecordChannel(channel.id, channel.name, channel.url);
+                                    }}
+                                    title="Record Live Stream (2 hours)"
+                                  >
+                                    <Circle className="h-4 w-4 fill-current" />
+                                  </Button>
+                                  <Star
+                                    className={`h-4 w-4 ${isFavorite(channel.id) ? 'fill-yellow-400 text-yellow-400' : ''}`}
+                                  />
+                                </div>
                               </div>
                             </button>
                           ))}
@@ -1460,9 +1525,23 @@ export default function IPTVPlayer() {
                                   )}
                                 </div>
                                 <Badge variant="outline" className="text-[10px] px-1 py-0">
-                                  {getSourceName(fav.channelSource)}
+                                  {getLegacyAwareSourceName(fav.channelSource)}
                                 </Badge>
-                                <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
+                                <div className="flex items-center gap-2">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRecordChannel(fav.channelId, fav.channelName, fav.channelUrl);
+                                    }}
+                                    title="Record Live Stream (2 hours)"
+                                  >
+                                    <Circle className="h-4 w-4 fill-current" />
+                                  </Button>
+                                  <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
+                                </div>
                               </div>
                             </button>
                           ))}
@@ -1522,9 +1601,23 @@ export default function IPTVPlayer() {
                                     {formatTimestamp(hist.watchedAt)}
                                   </p>
                                 </div>
-                                <Badge variant="outline" className="text-[10px] px-1 py-0">
-                                  {getSourceName(hist.channelSource)}
-                                </Badge>
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="outline" className="text-[10px] px-1 py-0">
+                                    {getLegacyAwareSourceName(hist.channelSource)}
+                                  </Badge>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRecordChannel(hist.channelId, hist.channelName, hist.channelUrl);
+                                    }}
+                                    title="Record Live Stream (2 hours)"
+                                  >
+                                    <Circle className="h-4 w-4 fill-current" />
+                                  </Button>
+                                </div>
                               </div>
                             </button>
                           ))}
@@ -1566,6 +1659,21 @@ export default function IPTVPlayer() {
                                     </span>
                                   </div>
                                 </div>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-500/10 ml-auto"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const channel = playlist?.channels.find((ch: any) => ch.id === item.channelId);
+                                    if (channel) {
+                                      handleRecordChannel(channel.id, channel.name, channel.url);
+                                    }
+                                  }}
+                                  title="Record Live Stream (2 hours)"
+                                >
+                                  <Circle className="h-4 w-4 fill-current" />
+                                </Button>
                               </div>
                             </button>
                           ))}
@@ -1579,13 +1687,64 @@ export default function IPTVPlayer() {
                     </ScrollArea>
                   </TabsContent>
 
+                  <TabsContent value="episodes" className="mt-4 flex-1">
+                    <ScrollArea className="h-[400px]">
+                      {episodes.length > 0 ? (
+                        <div className="space-y-2 p-2">
+                          {episodes.map((episode) => (
+                            <div key={episode.id} className="w-full text-left p-3 rounded-lg bg-secondary/50 flex flex-col gap-2">
+                              <div>
+                                <p className="font-medium text-sm">{episode.title}</p>
+                                {episode.description && <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{episode.description}</p>}
+                              </div>
+                              <div className="flex items-center justify-between mt-2">
+                                <div className="text-xs opacity-75">
+                                  {new Date(episode.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - 
+                                  {new Date(episode.stop || episode.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </div>
+                                <Button 
+                                  size="sm" 
+                                  variant="secondary" 
+                                  className="h-6 text-xs px-2"
+                                  onClick={async () => {
+                                    try {
+                                      const res = await fetch('/api/dvr/schedule', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ programId: episode.id, concurrencyPolicy: 'prioritize_recording' })
+                                      });
+                                      if (res.ok) {
+                                        toast({ title: 'Recording Scheduled', description: 'Episode added to DVR.' });
+                                      } else {
+                                        toast({ title: 'Error', description: 'Failed to schedule recording.', variant: 'destructive' });
+                                      }
+                                    } catch(e) {
+                                      console.error(e);
+                                    }
+                                  }}
+                                >
+                                  Record
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-center py-8 text-muted-foreground">
+                          <p>No episodes available</p>
+                          <p className="text-xs mt-1">Select a channel with EPG data</p>
+                        </div>
+                      )}
+                    </ScrollArea>
+                  </TabsContent>
+
                   {/* Channel Count */}
                   {playlist && activeTab === 'all' && (
                     <div className="pt-3 border-t text-sm text-muted-foreground">
                       {filteredChannels.length} of {playlist.channels.length} channels
                       {playlist.totalChannels && (
                         <span className="ml-2">
-                          ({playlist.totalChannels} from {selectedSource === 'all' ? 'all sources' : getSourceName(selectedSource)})
+                          ({playlist.totalChannels} from {selectedSource === 'all' ? 'all sources' : getLegacyAwareSourceName(selectedSource)})
                         </span>
                       )}
                     </div>

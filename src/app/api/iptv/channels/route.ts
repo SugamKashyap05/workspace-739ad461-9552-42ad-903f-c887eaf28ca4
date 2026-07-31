@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchChannels, getSourceName } from '@/lib/iptv-sources';
+import { fetchChannels } from '@/lib/iptv-sources';
 import { ExtendedChannel, IPTVSource } from '@/lib/iptv-sources/types';
 import { db } from '@/lib/db';
 import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
-import { isSelectableIPTVSource } from '@/lib/iptv-sources/source-policy';
+import { getLegacyAwareSourceName, isSelectableIPTVSource } from '@/lib/iptv-sources/source-policy';
 
 async function attachChannelState(channels: ExtendedChannel[]): Promise<ExtendedChannel[]> {
   if (channels.length === 0) {
@@ -116,7 +116,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ...playlist,
       channels: limitedChannels,
-      sourceName: source === 'all' ? 'All Sources' : getSourceName(source),
+      sourceName: source === 'all' ? 'All Sources' : getLegacyAwareSourceName(source),
     });
   } catch (error) {
     console.error('Error fetching IPTV channels:', error);

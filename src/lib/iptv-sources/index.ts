@@ -118,9 +118,3 @@ export async function getSourceStatus(): Promise<Record<IPTVSource, boolean>> {
   return statuses;
 }
 
-/**
- * Get source display name
- */
-export function getSourceName(source: IPTVSource): string {
-  return getLegacyAwareSourceName(source);
-}
