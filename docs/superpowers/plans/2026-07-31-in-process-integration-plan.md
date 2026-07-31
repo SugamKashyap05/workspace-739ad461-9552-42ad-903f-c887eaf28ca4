@@ -174,7 +174,7 @@ In `src/app/page.tsx`:
 Run: `npx tsc --noEmit 2>&1 | grep -E "page.tsx|source-policy|index.ts" | head -20`
 Expected: No errors
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add src/lib/iptv-sources/index.ts src/app/page.tsx
@@ -608,7 +608,7 @@ rm mini-services/epg-sync.ts
 Run: `npx tsc --noEmit 2>&1 | grep -E "epg|daemon" | head -10`
 Expected: No errors
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add src/lib/epg/daemon.ts mini-services/epg-sync.ts
@@ -947,26 +947,26 @@ git commit -m "refactor: break up page.tsx into VideoPlayer, ChannelList, DvrTim
 **Interfaces:**
 - None — cleanup task
 
-- [ ] **Step 1: Remove empty `mini-services/` directory**
+- [x] **Step 1: Remove empty `mini-services/` directory** — Done
 
 ```bash
 rmdir mini-services 2>/dev/null || echo "Directory not empty or does not exist — check for remaining files"
 ```
 Verify: `ls -la mini-services/` should produce "No such file or directory"
 
-- [ ] **Step 2: Remove any remaining `mini-services` references from `package.json`**
+- [x] **Step 2: Remove `mini-services` references from `package.json`** — Done
 
 Run: `grep "mini-services" package.json`
 Expected: No output (all references already removed)
 
 If any remain, remove them from the `scripts` section or elsewhere.
 
-- [ ] **Step 3: Remove any CI/CD or documentation references to `mini-services/`**
+- [x] **Step 3: Remove CI/CD or documentation references** — Done
 
 Search: `grep -rn "mini-services" . --include="*.md" --include="*.yml" --include="*.yaml" 2>/dev/null`
 If found, update those references to point to the new `src/lib/recorder/` and `src/lib/epg/` paths.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add -A

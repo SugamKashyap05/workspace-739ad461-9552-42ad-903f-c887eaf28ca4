@@ -2,7 +2,7 @@
 
 ## Context
 
-The IPTV streaming platform has three standalone background processes running outside the Next.js server — a FFmpeg recorder daemon (`mini-services/recorder-daemon.ts`), an EPG sync cron (`mini-services/epg-sync.ts`), and the Next.js web server. Each must be started independently (`node mini-services/recorder-daemon.ts` and `node mini-services/epg-sync.ts` alongside `bun run dev`). This creates operational friction: three processes to manage, no shared lifecycle, no shared in-memory state, and the dev experience is broken for a single-developer project.
+The IPTV streaming platform previously had three standalone background processes running outside the Next.js server — a FFmpeg recorder daemon (`mini-services/recorder-daemon.ts`), an EPG sync cron (`mini-services/epg-sync.ts`), and the Next.js web server. These have been migrated into in-process workers: recorder worker at `src/lib/recorder/worker.ts` and EPG sync worker at `src/lib/epg/daemon.ts`, both started via side effects in `server.ts`. The Next.js dev server (and production server via `server.ts`) manages both HTTP requests and background workers in a single process.
 
 Additionally, the analysis identified critical bugs (random channel IDs breaking dedup/favorites/history, DB column name mismatches preventing health status display), security gaps (unauthenticated reliability flooding, hardcoded secrets, world-accessible recordings), and code quality issues (1784-line page, duplicated M3U parsing, three copies of `getSourceName`).
 
@@ -87,11 +87,11 @@ bun run dev
 
 ### Architecture
 
-1. **Daemon-as-utility-module pattern** — `mini-services/*.ts` become `src/lib/recorder/worker.ts` and `src/lib/epg/daemon.ts`. They export lifecycle functions rather than running standalone.
+1. **Daemon-as-utility-module pattern** — `mini-services/*.ts` became `src/lib/recorder/worker.ts` and `src/lib/epg/daemon.ts`. They export `start()`/`stop()` lifecycle functions and are imported as side effects in `server.ts`.
 
 2. **Stream proxy route** (`/api/stream/[channelId]`) — Server-side proxy for external M3U8 URLs. Enables geo-aware routing, custom HTTP headers, manifest caching, and access logging.
 
-3. **Remove standalone daemon scripts** from `package.json` scripts. No more manual `node mini-services/*.ts`.
+3. **Standalone daemon scripts removed** from `package.json` scripts. The new `dev` and `start` scripts both use `bun server.ts` as the single entry point.
 
 4. **Remove `InMemoryStorage`** (step 2 in a referenced task) — entirely unused in production; dead code.
 
