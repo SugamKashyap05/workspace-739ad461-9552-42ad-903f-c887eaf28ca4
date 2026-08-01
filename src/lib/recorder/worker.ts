@@ -251,10 +251,28 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
 
   activeProcesses.delete(scheduleId);
 
-  // Update any related RecordedMedia records to 'failed'
+  // Clean up partial files before updating status
+  const mediaRecords = await db.recordedMedia.findMany({
+    where: { scheduleId },
+  });
+
+  await Promise.all(
+    mediaRecords.map(async (media) => {
+      if (media.filePath) {
+        try {
+          await fs.promises.unlink(media.filePath);
+          console.log(`[Recorder Worker] Deleted partial file for media ${media.id}`);
+        } catch (err) {
+          console.error(`[Recorder Worker] Error deleting partial file for media ${media.id}:`, err);
+        }
+      }
+    })
+  );
+
+  // Update all related RecordedMedia records to 'failed'
   await db.recordedMedia.updateMany({
     where: { scheduleId },
-    data: { status: 'failed' },
+    data: { status: 'failed', error: 'Recording cancelled by user' },
   });
 
   return true;
