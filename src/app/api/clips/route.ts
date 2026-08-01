@@ -1,16 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
-import { db } from '@/lib/db';
-import fs from 'fs';
-import path from 'path';
-import { spawn } from 'child_process';
-
-const CLIPS_DIR = path.join(process.cwd(), 'data', 'clips');
-
-if (!fs.existsSync(CLIPS_DIR)) {
-  fs.mkdirSync(CLIPS_DIR, { recursive: true });
-}
+import { createClip } from '@/lib/clip-service';
 
 export async function POST(request: Request) {
   try {
@@ -20,32 +11,17 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { title, channelId, channelName, startTime, endTime } = body;
+    const { recordedMediaId, startTime, duration } = body;
 
-    if (!title || !channelId || !channelName || startTime === undefined || endTime === undefined) {
+    if (recordedMediaId === undefined || startTime === undefined || duration === undefined) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    if (endTime <= startTime) {
-      return NextResponse.json({ error: 'End time must be after start time' }, { status: 400 });
+    if (startTime < 0 || duration <= 0) {
+      return NextResponse.json({ error: 'Invalid start time or duration' }, { status: 400 });
     }
 
-    const duration = endTime - startTime;
-    const clipId = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const filePath = path.join(CLIPS_DIR, `${clipId}.mp4`);
-
-    const clip = await db.clip.create({
-      data: {
-        userId: session.user.id,
-        title,
-        channelId,
-        channelName,
-        startTime,
-        endTime,
-        filePath,
-        duration,
-      },
-    });
+    const clip = await createClip(recordedMediaId, startTime, duration);
 
     return NextResponse.json({ success: true, clip });
   } catch (error) {
