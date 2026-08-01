@@ -5,6 +5,20 @@ import { db } from '@/lib/db';
 import fs from 'fs';
 import path from 'path';
 
+function getContentType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.mp4':
+      return 'video/mp4';
+    case '.mkv':
+      return 'video/x-matroska';
+    case '.ts':
+      return 'video/mp2t';
+    default:
+      return 'video/mp4';
+  }
+}
+
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> } // In Next.js 15+ params is a promise
@@ -53,14 +67,14 @@ export async function GET(
         'Content-Range': `bytes ${start}-${end}/${fileSize}`,
         'Accept-Ranges': 'bytes',
         'Content-Length': chunksize,
-        'Content-Type': 'video/mp4',
+        'Content-Type': getContentType(filePath),
       };
-      
+
       return new NextResponse(file as any, { status: 206, headers: head as any });
     } else {
       const head = {
         'Content-Length': fileSize,
-        'Content-Type': 'video/mp4',
+        'Content-Type': getContentType(filePath),
       };
       const file = fs.createReadStream(filePath);
       return new NextResponse(file as any, { status: 200, headers: head as any });
