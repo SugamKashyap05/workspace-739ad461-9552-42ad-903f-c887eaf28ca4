@@ -654,6 +654,7 @@ function ChannelList({
                               start: new Date().toISOString(),
                               end: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
                               recordSeries: true,
+                              showId: episodes[0]?.showId,
                               concurrencyPolicy: 'prioritize_recording',
                             }),
                           });
