@@ -118,6 +118,7 @@ export default function IPTVPlayer() {
   const [isMounted, setIsMounted] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [isBackgroundAudioEnabled, setIsBackgroundAudioEnabled] = useState(false);
+  const [reminders, setReminders] = useState<any[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackSessionIdRef = useRef(0);
@@ -249,6 +250,7 @@ export default function IPTVPlayer() {
       fetchFavorites();
       fetchWatchlist();
       fetchHistory();
+      fetchReminders();
       fetchRecommendations();
     }
   }, [session]);
@@ -710,6 +712,22 @@ export default function IPTVPlayer() {
     } catch (error) {
       console.error('Error adding favorite:', error);
     }
+  };
+
+  const fetchReminders = async () => {
+    try {
+      const res = await fetch('/api/reminders');
+      if (res.ok) {
+        const data = await res.json();
+        setReminders(data);
+      }
+    } catch (e) {
+      console.error('Error fetching reminders:', e);
+    }
+  };
+
+  const toggleReminder = async () => {
+    await fetchReminders();
   };
 
   const removeFromFavorites = async (channelId: string) => {
@@ -1203,6 +1221,8 @@ export default function IPTVPlayer() {
             formatTimestamp={formatTimestamp}
             onPlaybackError={handlePlaybackError}
             onReportBrokenChannel={reportBrokenChannel}
+            reminders={reminders}
+            onToggleReminder={toggleReminder}
           />
         </div>
       </main>

@@ -4,6 +4,7 @@ import { unzipSync } from 'zlib';
 import fs from 'fs';
 import path from 'path';
 import { db } from '@/lib/db';
+import { checkReminders } from '@/lib/reminder-check';
 
 const XMLTV_URL = process.env.EPG_XMLTV_URL || 'https://i.mjh.nz/PlutoTV/us.xml.gz';
 let cronTask: ReturnType<typeof cron.schedule> | null = null;
@@ -130,6 +131,11 @@ export function startEpgSync(): () => void {
   cronTask = cron.schedule('0 3 * * *', async () => {
     await syncEpg();
     await cleanupOldRecordings();
+  });
+
+  // Check reminders every 5 minutes
+  cron.schedule('*/5 * * * *', async () => {
+    await checkReminders();
   });
 
   console.log('[EPG Sync Worker] Started (nightly at 3 AM)');

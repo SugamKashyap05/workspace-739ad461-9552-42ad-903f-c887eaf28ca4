@@ -52,7 +52,10 @@ model User {
   recordingSchedules RecordingSchedule[]
   recordedMedia      RecordedMedia[]
   seriesRecordings SeriesRecording[]
-  createdAt     DateTime  @default(now())
+  reminders     Reminder[]
+  watchlistItems WatchlistItem[]
+  clips          Clip[]
+  createdAt      DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   role          String    @default("USER") // "USER" or "ADMIN"
   profileName   String?
@@ -302,4 +305,19 @@ model SeriesRecording {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, showId])
+}
+
+model Reminder {
+  id           String   @id @default(cuid())
+  userId       String
+  programId    String
+  channelId    String
+  channelName  String
+  programTitle String
+  startTime    DateTime
+  notifiedAt   DateTime?
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, programId])
 }

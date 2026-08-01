@@ -25,6 +25,7 @@ import {
   Shield,
   Circle,
   Play,
+  Bell,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
@@ -76,6 +77,8 @@ interface ChannelListProps {
   formatTimestamp: (date: string) => string;
   onPlaybackError: (message: string, attempt: StreamAttempt | null) => void;
   onReportBrokenChannel: (attempt: StreamAttempt) => void;
+  reminders: any[];
+  onToggleReminder: (programId: string, channelId: string, channelName: string, programTitle: string, startTime: string) => void;
 }
 
 function ChannelList({
@@ -123,6 +126,8 @@ function ChannelList({
   formatTimestamp,
   onPlaybackError,
   onReportBrokenChannel,
+  reminders,
+  onToggleReminder,
 }: ChannelListProps) {
   const { toast } = useToast();
 
@@ -710,6 +715,42 @@ function ChannelList({
                             }}
                           >
                             Record
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 w-6 text-muted-foreground hover:text-yellow-400"
+                            onClick={async () => {
+                              if (!selectedChannel) return;
+                              const exists = reminders.some(r => r.programId === episode.id);
+                              try {
+                                if (exists) {
+                                  await fetch('/api/reminders', {
+                                    method: 'DELETE',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ id: reminders.find(r => r.programId === episode.id)?.id }),
+                                  });
+                                } else {
+                                  await fetch('/api/reminders', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      programId: episode.id,
+                                      channelId: selectedChannel.id,
+                                      channelName: selectedChannel.name,
+                                      programTitle: episode.title,
+                                      startTime: episode.start,
+                                    }),
+                                  });
+                                }
+                                onToggleReminder(episode.id, selectedChannel.id, selectedChannel.name, episode.title, episode.start);
+                              } catch (e) {
+                                console.error(e);
+                              }
+                            }}
+                            title={reminders.some(r => r.programId === episode.id) ? 'Remove Reminder' : 'Set Reminder'}
+                          >
+                            <Bell className={`h-4 w-4 ${reminders.some(r => r.programId === episode.id) ? 'fill-yellow-400 text-yellow-400' : ''}`} />
                           </Button>
                         </div>
                       </div>
