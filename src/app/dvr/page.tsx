@@ -51,7 +51,7 @@ export default function DVRPage() {
       try {
         const [recRes, schedRes] = await Promise.all([
           fetch('/api/dvr/recordings'),
-          fetch('/api/dvr/schedules'),
+          fetch('/api/dvr/schedule'),
         ]);
         if (recRes.ok) setRecordings(await recRes.json());
         if (schedRes.ok) setSchedules((await schedRes.json()).schedules || []);

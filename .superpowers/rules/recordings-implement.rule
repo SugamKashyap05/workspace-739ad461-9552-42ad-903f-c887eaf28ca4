@@ -1,0 +1,63 @@
+# Recording Implementation Rules
+
+## Status Definitions
+- `pending` — task not yet started
+- `going` — task currently being worked on by an implementer subagent
+- `complete` — task finished, review passed, committed
+- `needs-suggestions` — task blocked, needs design/user input
+- `needs-verification` — task done but awaiting test/verification results
+
+## Phase Lifecycle (per phase)
+1. Read this .rule file
+2. Read claude.md for project context
+3. Read tool/edit instructions for the current phase's tasks
+4. Initialize tracking (mark phase as `going`, create task brief dirs)
+5. Dispatch implementer subagent per task (one at a time)
+6. After implementer report → spec compliance review → code quality review
+7. On clean reviews → mark task `complete` in ledger → dispatch next task
+8. On failed reviews → dispatch fix subagent → re-review
+9. All tasks in phase done → mark phase complete → move to next phase
+
+## Tracking Directory Structure
+```
+.superpowers/sdd/recordings-implement/
+  progress.json        # current phase, task statuses, bugs, execution log
+  tasks/
+    TASK-35/
+      brief.md         # task requirements
+      report.md        # implementer's report (created by subagent)
+      review.md        # review findings (created by reviewer)
+    TASK-36/
+      ...
+  bugs/                # bug reports from implementation
+  execution-log.md     # chronological execution notes
+```
+
+## Execution Log Entry Format
+Each entry in `execution-log.md` must include:
+- Timestamp
+- Phase/task being worked on
+- Action taken
+- Result (success/failure)
+- Any bugs found
+- Review status (pending/clean/needs-fix)
+
+## Bug Report Template
+```markdown
+## Bug: <title>
+- **Task:** TASK-N
+- **Severity:** Critical / Important / Minor
+- **File:** <file path>
+- **Description:** <what went wrong>
+- **Root Cause:** <why it happened>
+- **Fix:** <what was done>
+```
+
+## Phase Start Checklist
+When starting a new phase:
+- [ ] Read this .rule file
+- [ ] Read claude.md
+- [ ] Read the plan/spec for the phase
+- [ ] Initialize progress.json with phase status
+- [ ] Create task brief directories for all tasks in the phase
+- [ ] Mark phase as `going` in progress.json

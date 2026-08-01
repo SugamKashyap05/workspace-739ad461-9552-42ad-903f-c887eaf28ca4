@@ -11,7 +11,7 @@ test.describe('Series Recording Channel URL', () => {
   test('should have non-empty channelUrl for schedules created by ensureSeriesSchedules', async ({ page }) => {
     const capturedSchedules: CapturedSchedule[] = [];
 
-    await page.route('**/api/dvr/schedules', async (route) => {
+    await page.route('**/api/dvr/schedule', async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       capturedSchedules.push(...(data.schedules || []));
@@ -47,7 +47,7 @@ test.describe('Series Recording Channel URL', () => {
   });
 
   test('should mark schedule as failed when channelUrl cannot be resolved', async ({ page }) => {
-    await page.route('**/api/dvr/schedules', async (route) => {
+    await page.route('**/api/dvr/schedule', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
