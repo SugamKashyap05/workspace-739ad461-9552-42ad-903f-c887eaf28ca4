@@ -156,5 +156,13 @@ test.describe('Recording Status Indicator', () => {
     let recordingBadges = page.getByText('Recording');
     let count = await recordingBadges.count();
     expect(count).toBe(0);
+
+    // Wait for the polling interval to detect the status change (5s interval + buffer)
+    await page.waitForTimeout(6000);
+
+    // Now the recording indicator should appear
+    recordingBadges = page.getByText('Recording');
+    count = await recordingBadges.count();
+    expect(count).toBeGreaterThan(0);
   });
 });
