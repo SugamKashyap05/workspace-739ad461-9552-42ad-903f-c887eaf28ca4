@@ -36,6 +36,7 @@ interface UseHlsPlayerOptions {
   streamAttempt: HlsStreamAttempt | null;
   selectedQuality: string;
   isLowLatency: boolean;
+  isBackgroundAudioEnabled?: boolean;
   maxNetworkRecoveryAttempts?: number;
   onAutoplayBlocked: (blocked: boolean) => void;
   onPlaybackError: (message: string, attempt: HlsStreamAttempt, category: HlsFailureCategory) => void;
@@ -97,6 +98,7 @@ export function useHlsPlayer({
   streamAttempt,
   selectedQuality,
   isLowLatency,
+  isBackgroundAudioEnabled = false,
   maxNetworkRecoveryAttempts = 2,
   onAutoplayBlocked,
   onPlaybackError,
@@ -156,15 +158,33 @@ export function useHlsPlayer({
       });
     };
 
+    // Visibility change listener for background audio mode:
+    // when page becomes hidden, hide the video element but keep playback active
+    const handleVisibilityChange = () => {
+      if (!videoRef.current) return;
+      if (document.hidden && isBackgroundAudioEnabled) {
+        videoRef.current.style.display = 'none';
+        if (videoRef.current.paused) {
+          void videoRef.current.play().catch(() => {});
+        }
+      } else if (!document.hidden && !isBackgroundAudioEnabled) {
+        videoRef.current.style.display = '';
+      }
+    };
+
     const streamUrl = streamAttempt.url;
 
     if (streamUrl.includes('.m3u8')) {
       if (Hls.isSupported()) {
+        const baseBufferLength = isLowLatency ? 5 : 30;
+        const baseMaxBufferLength = isLowLatency ? 10 : 60;
+        // Reduce buffer sizes when background audio mode is active to save bandwidth
+        const audioOnlyBufferScale = isBackgroundAudioEnabled ? 0.3 : 1;
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: isLowLatency,
-          maxBufferLength: isLowLatency ? 5 : 30,
-          maxMaxBufferLength: isLowLatency ? 10 : 60,
+          maxBufferLength: Math.max(2, Math.round(baseBufferLength * audioOnlyBufferScale)),
+          maxMaxBufferLength: Math.max(4, Math.round(baseMaxBufferLength * audioOnlyBufferScale)),
           debug: false,
           liveSyncDurationCount: 2,
           liveMaxLatencyDurationCount: 10,
@@ -269,6 +289,9 @@ export function useHlsPlayer({
           hlsRef.current = null;
           failPlayback(getPlaybackErrorMessage(category), category);
         });
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = streamUrl;
         playVideo();
@@ -279,16 +302,21 @@ export function useHlsPlayer({
     }
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
       setSubtitleTracks([]);
+      if (videoRef.current) {
+        videoRef.current.style.display = '';
+      }
     };
   }, [
     isLowLatency,
     maxNetworkRecoveryAttempts,
     selectedQuality,
+    isBackgroundAudioEnabled,
     streamAttempt,
     videoRef,
   ]);

@@ -21,6 +21,7 @@ import {
   Clipboard,
   Square,
   Sound,
+  Headphones,
 } from 'lucide-react';
 import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
@@ -79,6 +80,8 @@ interface VideoPlayerProps {
   feedbackType: string;
   feedbackDesc: string;
   rating?: string;
+  isBackgroundAudioEnabled?: boolean;
+  onBackgroundAudioChange?: (enabled: boolean) => void;
 }
 
 function VideoPlayer({
@@ -129,6 +132,8 @@ function VideoPlayer({
   onSetFeedbackDesc,
   onSetSelectedChannel,
   onIsFavorite,
+  isBackgroundAudioEnabled,
+  onBackgroundAudioChange,
 }: VideoPlayerProps & VideoPlayerActions) {
   const getCurrentSource = () => {
     return activeStreamAttempt?.source || selectedChannel?.source || 'iptv-org';
@@ -147,8 +152,12 @@ function VideoPlayer({
   const [clipTitle, setClipTitle] = useState('');
   const [clipTitleOpen, setClipTitleOpen] = useState(false);
 
-  // Background audio mode state
-  const [isBackgroundAudioEnabled, setIsBackgroundAudioEnabled] = useState(false);
+  // Sync video visibility with background audio mode
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.style.display = isBackgroundAudioEnabled ? 'none' : '';
+    }
+  }, [isBackgroundAudioEnabled, videoRef]);
 
   const handleClipStart = () => {
     if (videoRef.current) {
@@ -381,6 +390,18 @@ function VideoPlayer({
                     <Clipboard className="h-3 w-3" /> Clip
                   </Button>
                 )}
+
+                {/* Audio-Only / Background Audio Toggle */}
+                <Button
+                  variant={isBackgroundAudioEnabled ? "default" : "ghost"}
+                  size="sm"
+                  className={`h-6 text-xs gap-1 ${isBackgroundAudioEnabled ? 'bg-primary hover:bg-primary/90 text-primary-foreground border-0' : 'bg-white/10 text-white/70 hover:bg-white/20'}`}
+                  onClick={() => onBackgroundAudioChange?.(!isBackgroundAudioEnabled)}
+                  title={isBackgroundAudioEnabled ? 'Disable background audio' : 'Enable background audio'}
+                >
+                  <Headphones className="h-3 w-3" />
+                  {isBackgroundAudioEnabled ? 'Audio Only' : 'Audio'}
+                </Button>
 
                 <Button
                   variant={isLive ? "default" : "secondary"}

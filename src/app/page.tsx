@@ -26,6 +26,7 @@ import {
   Layout,
   Sparkles,
   Shield,
+  Headphones,
 } from 'lucide-react';
 import { formatTimestamp } from '@/lib/format-utils';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
@@ -116,6 +117,7 @@ export default function IPTVPlayer() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [isBackgroundAudioEnabled, setIsBackgroundAudioEnabled] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackSessionIdRef = useRef(0);
@@ -138,6 +140,7 @@ export default function IPTVPlayer() {
     streamAttempt: currentStreamAttempt,
     selectedQuality,
     isLowLatency,
+    isBackgroundAudioEnabled,
     maxNetworkRecoveryAttempts: MAX_NETWORK_RECOVERY_ATTEMPTS,
     onAutoplayBlocked: setIsAutoplayBlocked,
     onPlaybackMessage: setPlaybackError,
@@ -149,6 +152,42 @@ export default function IPTVPlayer() {
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  // Media Session API for lock screen controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+
+    const setMediaMetadata = () => {
+      if (!selectedChannel) return;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: selectedChannel.name,
+        artist: selectedChannel.category || 'Live TV',
+        album: selectedChannel.country ? `Live from ${selectedChannel.country}` : undefined,
+      });
+    };
+
+    setMediaMetadata();
+
+    navigator.mediaSession.setActionHandler('play', () => {
+      videoRef.current?.play();
+    });
+
+    navigator.mediaSession.setActionHandler('pause', () => {
+      videoRef.current?.pause();
+    });
+
+    navigator.mediaSession.setActionHandler('seekto', (details) => {
+      if (videoRef.current && details.seekTime != null) {
+        videoRef.current.currentTime = details.seekTime;
+      }
+    });
+
+    return () => {
+      navigator.mediaSession.setActionHandler('play', null);
+      navigator.mediaSession.setActionHandler('pause', null);
+      navigator.mediaSession.setActionHandler('seekto', null);
+    };
+  }, [selectedChannel]);
 
   // Player Helpers
   const toggleFullscreen = () => {
@@ -945,6 +984,8 @@ export default function IPTVPlayer() {
               onSetSelectedChannel={setSelectedChannel}
               onIsFavorite={isFavorite}
               rating={selectedChannel?.tvgId ? epgData[selectedChannel.tvgId]?.rating : undefined}
+              isBackgroundAudioEnabled={isBackgroundAudioEnabled}
+              onBackgroundAudioChange={setIsBackgroundAudioEnabled}
             />
 
             {/* Genre Collections */}
