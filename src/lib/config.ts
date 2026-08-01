@@ -4,6 +4,7 @@ export interface SystemConfig {
     maintenance_mode: boolean;
     registration_enabled: boolean;
     default_stream_quality: "720p" | "1080p" | "4K";
+    maxConcurrentRecordings: number;
     [key: string]: any;
 }
 
@@ -11,6 +12,7 @@ export const defaultSystemConfig: SystemConfig = {
     maintenance_mode: false,
     registration_enabled: true,
     default_stream_quality: "1080p",
+    maxConcurrentRecordings: 3,
 };
 
 export async function getSystemConfig(): Promise<SystemConfig> {
@@ -26,6 +28,8 @@ export async function getSystemConfig(): Promise<SystemConfig> {
         rows.forEach((row) => {
             if (row.key === "maintenance_mode" || row.key === "registration_enabled") {
                 config[row.key as keyof SystemConfig] = row.value === "true";
+            } else if (row.key === "maxConcurrentRecordings") {
+                config[row.key as keyof SystemConfig] = parseInt(row.value, 10) || 3;
             } else {
                 // @ts-ignore
                 config[row.key] = row.value;

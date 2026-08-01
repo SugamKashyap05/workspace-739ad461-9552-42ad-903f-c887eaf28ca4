@@ -7,5 +7,6 @@ export async function GET() {
     return NextResponse.json({
         registration_enabled: config.registration_enabled,
         default_stream_quality: config.default_stream_quality,
+        maxConcurrentRecordings: config.maxConcurrentRecordings,
     });
 }

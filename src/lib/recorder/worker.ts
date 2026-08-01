@@ -3,9 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { db } from '@/lib/db';
 import { ensureSeriesSchedules } from '@/lib/series-recording';
+import { getSystemConfig } from '@/lib/config';
 import { RecordingSchedule } from '@prisma/client';
 
-const MAX_CONCURRENT_FFMPEG = 3;
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
@@ -225,6 +225,15 @@ async function startRecording(schedule: RecordingSchedule) {
   }
 }
 
+async function getMaxConcurrentFFmpeg(): Promise<number> {
+  try {
+    const config = await getSystemConfig();
+    return config.maxConcurrentRecordings ?? 3;
+  } catch {
+    return 3;
+  }
+}
+
 async function checkSchedules() {
   const now = new Date();
   console.log(`[Recorder Worker] [${now.toISOString()}] Checking schedules...`);
@@ -241,9 +250,11 @@ async function checkSchedules() {
     console.log(`[Recorder Worker] Found ${pendingSchedules.length} pending schedules to start.`);
   }
 
+  const maxConcurrent = await getMaxConcurrentFFmpeg();
+
   for (const schedule of pendingSchedules) {
-    if (activeProcesses.size >= MAX_CONCURRENT_FFMPEG) {
-      console.log(`[Recorder Worker] Max concurrent FFmpeg processes reached (${MAX_CONCURRENT_FFMPEG}). Deferring schedule ${schedule.id}.`);
+    if (activeProcesses.size >= maxConcurrent) {
+      console.log(`[Recorder Worker] Max concurrent FFmpeg processes reached (${maxConcurrent}). Deferring schedule ${schedule.id}.`);
       break;
     }
 
@@ -340,7 +351,12 @@ export function startRecorderWorker(): () => void {
   recorderInterval = setInterval(checkSchedules, 60_000);
   checkSchedules();
 
-  console.log(`[Recorder Worker] Started (max concurrent: ${MAX_CONCURRENT_FFMPEG})`);
+  // Fire-and-forget: log the configured max concurrency on startup
+  getMaxConcurrentFFmpeg().then((maxConcurrent) => {
+    console.log(`[Recorder Worker] Started (max concurrent: ${maxConcurrent})`);
+  }).catch(() => {
+    console.log('[Recorder Worker] Started (max concurrent: 3)');
+  });
 
   return () => {
     if (recorderInterval !== null) {
