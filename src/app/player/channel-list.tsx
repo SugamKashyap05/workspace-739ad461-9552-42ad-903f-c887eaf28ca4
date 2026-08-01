@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +26,7 @@ import {
   Circle,
   Play,
   Bell,
+  Radio,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
@@ -130,6 +131,33 @@ function ChannelList({
   onToggleReminder,
 }: ChannelListProps) {
   const { toast } = useToast();
+  const [recordingChannelIds, setRecordingChannelIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchRecordingStatus = async () => {
+      try {
+        const res = await fetch('/api/dvr/recording-status');
+        if (res.ok) {
+          const data = await res.json();
+          if (mounted) {
+            setRecordingChannelIds(new Set(data.recordingChannelIds || []));
+          }
+        }
+      } catch (e) {
+        // Silently ignore fetch errors for recording status
+      }
+    };
+
+    fetchRecordingStatus();
+    const interval = setInterval(fetchRecordingStatus, 5000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const isRecording = (channelId: string) => recordingChannelIds.has(channelId);
 
   return (
     <div className="lg:col-span-1">
@@ -306,11 +334,17 @@ function ChannelList({
                           )}
                           <div className="flex-1 min-w-0">
                             <p className="font-medium truncate text-sm">{channel.name}</p>
-                            <div className="flex items-center gap-1 mt-1">
+                            <div className="flex items-center gap-1 mt-1 flex-wrap">
                               {/* Source Badge */}
                               <Badge variant="outline" className="text-[10px] px-1 py-0">
                                 {getLegacyAwareSourceName(channel.source)}
                               </Badge>
+                              {isRecording(channel.id) && (
+                                <Badge variant="destructive" className="text-[10px] px-1 py-0 flex items-center gap-1">
+                                  <Circle className="h-2 w-2 animate-pulse" />
+                                  Recording
+                                </Badge>
+                              )}
                               {channel.category && (
                                 <p className="text-xs opacity-75 truncate">
                                   {channel.category}
@@ -415,9 +449,17 @@ function ChannelList({
                               </p>
                             )}
                           </div>
-                          <Badge variant="outline" className="text-[10px] px-1 py-0">
-                            {getLegacyAwareSourceName(fav.channelSource)}
-                          </Badge>
+                          <div className="flex items-center gap-1">
+                            <Badge variant="outline" className="text-[10px] px-1 py-0">
+                              {getLegacyAwareSourceName(fav.channelSource)}
+                            </Badge>
+                            {isRecording(fav.channelId) && (
+                              <Badge variant="destructive" className="text-[10px] px-1 py-0 flex items-center gap-1">
+                                <Circle className="h-2 w-2 animate-pulse" />
+                                Recording
+                              </Badge>
+                            )}
+                          </div>
                           <div className="flex items-center gap-2">
                             <Button
                               size="icon"
@@ -474,8 +516,14 @@ function ChannelList({
                         }}
                         className="w-full text-left p-3 rounded-lg bg-secondary/50 hover:bg-secondary transition-colors flex items-center gap-3"
                       >
-                        <div className="flex-1 min-w-0">
+                        <div className="flex-1 min-w-0 flex items-center gap-2">
                           <p className="font-medium truncate text-sm">{item.channelName}</p>
+                          {isRecording(item.channelId) && (
+                            <Badge variant="destructive" className="text-[10px] px-1 py-0 flex items-center gap-1 flex-shrink-0">
+                              <Circle className="h-2 w-2 animate-pulse" />
+                              Recording
+                            </Badge>
+                          )}
                         </div>
                         <Button
                           size="icon"
@@ -551,6 +599,12 @@ function ChannelList({
                             <Badge variant="outline" className="text-[10px] px-1 py-0">
                               {getLegacyAwareSourceName(hist.channelSource)}
                             </Badge>
+                            {isRecording(hist.channelId) && (
+                              <Badge variant="destructive" className="text-[10px] px-1 py-0 flex items-center gap-1">
+                                <Circle className="h-2 w-2 animate-pulse" />
+                                Recording
+                              </Badge>
+                            )}
                             <Button
                               size="icon"
                               variant="ghost"
@@ -594,6 +648,12 @@ function ChannelList({
                           <Badge className="text-xs">#{index + 1}</Badge>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium truncate text-sm">{item.channelName}</p>
+                            {isRecording(item.channelId) && (
+                              <Badge variant="destructive" className="text-[10px] px-1 py-0 flex items-center gap-1 mt-1 w-fit">
+                                <Circle className="h-2 w-2 animate-pulse" />
+                                Recording
+                              </Badge>
+                            )}
                             <div className="flex items-center gap-2 text-xs opacity-75 mt-1">
                               <span className="flex items-center gap-1">
                                 <Play className="h-3 w-3" />

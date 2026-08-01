@@ -8,6 +8,7 @@ import { RecordingSchedule } from '@prisma/client';
 const MAX_CONCURRENT_FFMPEG = 3;
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const activeProcesses = new Map<string, ChildProcess>();
+const activeRecordingChannelIds = new Set<string>();
 
 if (!fs.existsSync(RECORDINGS_DIR)) {
   fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
@@ -177,6 +178,7 @@ async function startRecording(schedule: RecordingSchedule) {
         }
 
         activeProcesses.delete(schedule.id);
+        activeRecordingChannelIds.delete(schedule.channelId);
 
         let finalStatus = 'completed';
         if (code !== 0 && code !== 255) {
@@ -206,6 +208,7 @@ async function startRecording(schedule: RecordingSchedule) {
         if (!initFailed && child.exitCode === null) {
           console.log(`[Recorder Worker] FFmpeg is running successfully with ${encoder}. Recording in progress...`);
           activeProcesses.set(schedule.id, child);
+          activeRecordingChannelIds.add(schedule.channelId);
           db.recordedMedia.update({
             where: { id: media.id },
             data: { encoderUsed: encoder },
@@ -291,12 +294,16 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
   }
 
   activeProcesses.delete(scheduleId);
-
-  // Clean up partial files before updating status
+  // Remove from channel IDs set — will be cleaned up by the close handler as well,
+  // but we do it here for immediacy.
   const mediaRecords = await db.recordedMedia.findMany({
     where: { scheduleId },
   });
+  for (const media of mediaRecords) {
+    activeRecordingChannelIds.delete(media.channelId);
+  }
 
+  // Clean up partial files before updating status
   await Promise.all(
     mediaRecords.map(async (media) => {
       if (media.filePath) {
@@ -352,6 +359,8 @@ export function startRecorderWorker(): () => void {
   };
 }
 
+export { activeProcesses, activeRecordingChannelIds };
+
 export function stopRecorderWorker() {
   if (recorderInterval !== null) {
     clearInterval(recorderInterval);
@@ -365,5 +374,6 @@ export function stopRecorderWorker() {
     }
   }
   activeProcesses.clear();
+  activeRecordingChannelIds.clear();
   console.log('[Recorder Worker] Stopped.');
 }
