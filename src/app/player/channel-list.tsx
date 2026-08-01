@@ -28,7 +28,6 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import type { ExtendedChannel, StreamAttempt, TabValue, QualityValue, SelectorSourceValue } from './types';
-import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import { RELIABILITY_THRESHOLD } from '@/lib/reliability';
 
 interface ChannelListProps {
