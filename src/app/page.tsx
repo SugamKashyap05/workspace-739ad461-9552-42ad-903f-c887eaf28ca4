@@ -25,6 +25,7 @@ import {
   Star,
   Layout,
   Sparkles,
+  Shield,
 } from 'lucide-react';
 import { formatTimestamp } from '@/lib/format-utils';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
@@ -82,6 +83,12 @@ export default function IPTVPlayer() {
   const [recommendations, setRecommendations] = useState<any[]>([]);
   const [episodes, setEpisodes] = useState<any[]>([]);
   const [showBroken, setShowBroken] = useState(false);
+  const [contentFilterEnabled, setContentFilterEnabled] = useState(() => {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem('ott_content_filter') === 'true';
+    }
+    return false;
+  });
 
   const [channelReliability, setChannelReliability] = useState<any>(null);
   const [epgData, setEpgData] = useState<Record<string, EPGProgram>>({});
@@ -296,9 +303,17 @@ export default function IPTVPlayer() {
         });
       }
 
+      // Filter out mature content channels when content filter is enabled
+      if (contentFilterEnabled) {
+        filtered = filtered.filter(ch => {
+          const rating = epgData[ch.tvgId || '']?.rating;
+          return !['TV-MA', 'NC-17', 'X', 'AO'].includes(rating || '');
+        });
+      }
+
       setFilteredChannels(filtered);
     }
-  }, [playlist, searchQuery, selectedCategory, selectedLanguage, selectedRegion, showBroken]);
+  }, [playlist, searchQuery, selectedCategory, selectedLanguage, selectedRegion, showBroken, contentFilterEnabled, epgData]);
 
   // Keyboard Shortcuts
   useEffect(() => {
@@ -808,6 +823,19 @@ export default function IPTVPlayer() {
                 {showBroken ? 'Hide Broken' : 'Show Broken'}
               </Button>
 
+              <Button
+                variant={contentFilterEnabled ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  const next = !contentFilterEnabled;
+                  setContentFilterEnabled(next);
+                  localStorage.setItem('ott_content_filter', String(next));
+                }}
+                className="flex items-center gap-2"
+              >
+                <Shield className="h-4 w-4" />
+                {contentFilterEnabled ? 'Filter: ON' : 'Filter: OFF'}
+              </Button>
               <Button variant="outline" size="icon" onClick={fetchPlaylist}>
                 <RefreshCw className="h-4 w-4" />
               </Button>
@@ -870,6 +898,7 @@ export default function IPTVPlayer() {
               onSetFeedbackDesc={setFeedbackDesc}
               onSetSelectedChannel={setSelectedChannel}
               onIsFavorite={isFavorite}
+              rating={selectedChannel?.tvgId ? epgData[selectedChannel.tvgId]?.rating : undefined}
             />
 
             {/* Genre Collections */}
@@ -936,11 +965,23 @@ export default function IPTVPlayer() {
 
             {/* Continue Watching */}
             {(() => {
+              type HistoryEntry = {
+                id: string;
+                userId: string;
+                channelId: string;
+                channelName: string;
+                channelUrl: string;
+                channelLogo: string | null;
+                channelCountry: string | null;
+                channelSource: string;
+                watchedAt: Date;
+                lastPosition: number | null;
+              };
               const continueWatching = history
-                .filter((item: any) => item.lastPosition != null && item.lastPosition > 0)
-                .reduce((acc: any[], item: any) => {
+                .filter((item: HistoryEntry) => item.lastPosition != null)
+                .reduce((acc: HistoryEntry[], item: HistoryEntry) => {
                   const key = `${item.channelId}:${item.channelSource}`;
-                  if (!acc.some((a: any) => `${a.channelId}:${a.channelSource}` === key)) {
+                  if (!acc.some((a: HistoryEntry) => `${a.channelId}:${a.channelSource}` === key)) {
                     acc.push(item);
                   }
                   return acc;
@@ -956,13 +997,13 @@ export default function IPTVPlayer() {
                   </h3>
                   <ScrollArea className="w-full">
                     <div className="flex gap-3 pb-2">
-                      {continueWatching.map((item: any) => (
+                      {continueWatching.map((item: HistoryEntry) => (
                         <Card
                           key={`continue-${item.channelId}-${item.channelSource}`}
                           className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
                           onClick={() => {
                             if (playlist?.channels) {
-                              const channel = playlist.channels.find((ch: any) => ch.id === item.channelId);
+                              const channel = playlist.channels.find((ch: ExtendedChannel) => ch.id === item.channelId);
                               if (channel) setSelectedChannel(channel);
                             }
                           }}
@@ -976,7 +1017,7 @@ export default function IPTVPlayer() {
                             </div>
                             <p className="font-medium text-sm truncate">{item.channelName}</p>
                             <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
-                              <Badge variant="outline" className="text-xs">{Math.round(item.lastPosition / 1000)}s</Badge>
+                              <Badge variant="outline" className="text-xs">{Math.round(item.lastPosition! / 1000)}s</Badge>
                             </div>
                           </CardContent>
                         </Card>

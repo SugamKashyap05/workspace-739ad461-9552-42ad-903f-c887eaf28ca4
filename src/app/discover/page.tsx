@@ -113,6 +113,12 @@ export default function DiscoverPage() {
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all');
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
   const [selectedPlaybackMode, setSelectedPlaybackMode] = useState<PlaybackMode | 'all'>('all');
+  const [contentFilterEnabled, setContentFilterEnabled] = useState(() => {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem('ott_content_filter') === 'true';
+    }
+    return false;
+  });
   const [availableGenres, setAvailableGenres] = useState<string[]>([]);
   const [availableLanguages, setAvailableLanguages] = useState<string[]>([]);
   const [availableSources, setAvailableSources] = useState<Array<{ id: string; name: string }>>([]);
@@ -121,6 +127,13 @@ export default function DiscoverPage() {
     () => items.find((item) => item.id === selectedItemId) ?? items[0] ?? null,
     [items, selectedItemId]
   );
+
+  const filteredItems = useMemo(() => {
+    if (!contentFilterEnabled) return items;
+    return items.filter(
+      (item) => !['TV-MA', 'NC-17', 'X', 'AO'].includes(item.rating || '')
+    );
+  }, [items, contentFilterEnabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -394,7 +407,7 @@ export default function DiscoverPage() {
             </div>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              {items.map((item) => {
+              {filteredItems.map((item) => {
                 const isActive = item.id === selectedItem?.id;
 
                 return (
@@ -419,6 +432,11 @@ export default function DiscoverPage() {
                           <p className="text-sm text-muted-foreground">{item.description}</p>
                           <div className="flex flex-wrap gap-2">
                             <Badge variant="secondary">{kindLabels[item.kind]}</Badge>
+                            {item.rating && (
+                              <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400 border-yellow-500/30">
+                                {item.rating}
+                              </Badge>
+                            )}
                             {item.genres.slice(0, 2).map((genre) => (
                               <Badge key={genre} variant="outline">
                                 {genre}

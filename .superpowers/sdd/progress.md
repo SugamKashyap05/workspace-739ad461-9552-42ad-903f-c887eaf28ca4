@@ -9,7 +9,10 @@
     "22": {"status": "completed", "commit": "5565a80"},
     "23": {"status": "completed", "commit": "5565a80"},
     "24": {"status": "completed", "commit": "2ccab0a"},
-    "25": {"status": "in_progress"}
+    "25": {"status": "completed", "commit": "2ccab0a"},
+    "26": {"status": "completed", "commit": "2ccab0a"},
+    "27": {"status": "completed"},
+    "28": {"status": "completed"}
   },
   "base_commit": "5565a80",
   "current_head": "2ccab0a"

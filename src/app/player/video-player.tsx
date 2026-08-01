@@ -75,6 +75,7 @@ interface VideoPlayerProps {
   feedbackOpen: boolean;
   feedbackType: string;
   feedbackDesc: string;
+  rating?: string;
 }
 
 function VideoPlayer({
@@ -108,6 +109,7 @@ function VideoPlayer({
   feedbackOpen,
   feedbackType,
   feedbackDesc,
+  rating,
   onToggleFullscreen,
   onToggleMute,
   onGoLive,
@@ -427,6 +429,11 @@ function VideoPlayer({
                     )}
                     {selectedChannel.language && (
                       <Badge variant="outline">{selectedChannel.language}</Badge>
+                    )}
+                    {rating && (
+                      <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400 border-yellow-500/30">
+                        {rating}
+                      </Badge>
                     )}
                   </div>
                   {/* Reliability Score */}
