@@ -101,6 +101,7 @@ model WatchHistory {
   channelCountry String?
   channelSource  String   @default("iptv-org")
   watchedAt      DateTime @default(now())
+  lastPosition   Int?     // Last playback position in milliseconds
 }
 
 model ChannelFeedback {
@@ -228,6 +229,21 @@ model RecordedMedia {
   encoderUsed       String?  // h264_nvenc | libx264
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Clip {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  channelId   String
+  channelName String
+  startTime   Int      // seconds into the stream
+  endTime     Int      // seconds into the stream
+  filePath    String
+  duration    Int      // seconds
+  createdAt   DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

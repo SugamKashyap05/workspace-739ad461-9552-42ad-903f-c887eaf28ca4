@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -18,6 +18,8 @@ import {
   Clock,
   Database,
   Star,
+  Clipboard,
+  Square,
 } from 'lucide-react';
 import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
@@ -138,6 +140,59 @@ function VideoPlayer({
     }
   }, [playbackSpeed, videoRef]);
 
+  // Clip creation state
+  const [clipStartTime, setClipStartTime] = useState<number | null>(null);
+  const [clipCreating, setClipCreating] = useState(false);
+  const [clipTitle, setClipTitle] = useState('');
+  const [clipTitleOpen, setClipTitleOpen] = useState(false);
+
+  const handleClipStart = () => {
+    if (videoRef.current) {
+      setClipStartTime(Math.floor(videoRef.current.currentTime));
+    }
+  };
+
+  const handleClipStop = () => {
+    if (videoRef.current) {
+      const end = Math.floor(videoRef.current.currentTime);
+      const start = clipStartTime ?? end;
+      setClipStartTime(start);
+      setClipCreating(true);
+    }
+  };
+
+  const handleClipSave = async () => {
+    if (clipStartTime === null || !selectedChannel) return;
+    const endTime = Math.floor(videoRef.current?.currentTime || clipStartTime);
+    setClipCreating(false);
+    try {
+      const response = await fetch('/api/clips', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: clipTitle || `Clip from ${selectedChannel.name}`,
+          channelId: selectedChannel.id,
+          channelName: selectedChannel.name,
+          startTime: clipStartTime,
+          endTime,
+        }),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setClipTitle('');
+        setClipStartTime(null);
+      }
+    } catch (error) {
+      console.error('Error saving clip:', error);
+    }
+  };
+
+  const handleClipCancel = () => {
+    setClipCreating(false);
+    setClipStartTime(null);
+    setClipTitle('');
+  };
+
   return (
     <Card>
       <CardContent className="p-0">
@@ -250,6 +305,77 @@ function VideoPlayer({
                     </div>
                     <div className="flex-1" />
                   </div>
+                )}
+
+                {/* Clip Creation Controls */}
+                {clipStartTime !== null && (
+                  <div className="flex items-center gap-2">
+                    <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400 border-yellow-500/30 text-xs">
+                      <Clock className="h-3 w-3 mr-1" />
+                      In: {formatTimestamp(new Date(clipStartTime * 1000))}
+                    </Badge>
+                    {clipCreating ? (
+                      <>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          className="h-6 text-xs gap-1 bg-green-600 hover:bg-green-700"
+                          onClick={handleClipSave}
+                        >
+                          <Shield className="h-3 w-3" /> Save
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 text-xs"
+                          onClick={handleClipCancel}
+                        >
+                          Cancel
+                        </Button>
+                        <Dialog open={clipTitleOpen} onOpenChange={setClipTitleOpen}>
+                          <DialogTrigger asChild>
+                            <Button variant="secondary" size="sm" className="h-6 text-xs gap-1">
+                              <Clipboard className="h-3 w-3" /> Title
+                            </Button>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader>
+                              <DialogTitle>Clip Title</DialogTitle>
+                              <DialogDescription>Set a title for your clip.</DialogDescription>
+                            </DialogHeader>
+                            <Textarea
+                              value={clipTitle}
+                              onChange={(e) => setClipTitle(e.target.value)}
+                              placeholder="Enter clip title..."
+                              className="mt-2"
+                            />
+                            <Button className="mt-3" size="sm" onClick={() => setClipTitleOpen(false)}>
+                              Done
+                            </Button>
+                          </DialogContent>
+                        </Dialog>
+                      </>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="h-6 text-xs gap-1 bg-white/10 text-white/70 hover:bg-white/20"
+                        onClick={handleClipStop}
+                      >
+                        <Square className="h-3 w-3" /> Stop
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {clipStartTime === null && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6 text-xs gap-1 bg-white/10 text-white/70 hover:bg-white/20 border-white/20"
+                    onClick={handleClipStart}
+                  >
+                    <Clipboard className="h-3 w-3" /> Clip
+                  </Button>
                 )}
 
                 <Button
