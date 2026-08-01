@@ -14,8 +14,10 @@
     "27": {"status": "completed"},
     "28": {"status": "completed", "commit": "28a36df"},
     "29": {"status": "completed", "commit": "a7cdf72"},
-    "30": {"status": "completed", "commit": "cfa1d63"}
+    "30": {"status": "completed", "commit": "cfa1d63"},
+    "31": {"status": "completed", "commit": "1397e4a"},
+    "32": {"status": "completed", "commit": "d3fc388"}
   },
   "base_commit": "5565a80",
-  "current_head": "a7cdf72"
+  "current_head": "d3fc388"
 }
