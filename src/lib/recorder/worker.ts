@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { db } from '@/lib/db';
 import { ensureSeriesSchedules } from '@/lib/series-recording';
+import { RecordingSchedule } from '@prisma/client';
 
 const MAX_CONCURRENT_FFMPEG = 3;
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
@@ -74,9 +75,7 @@ async function resolveChannelUrlFallback(channelId: string): Promise<string> {
   return '';
 }
 
-async function startRecording(
-  schedule: { id: string; title: string; channelUrl: string; userId: string; channelId: string },
-) {
+async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
   let channelUrl = schedule.channelUrl;
