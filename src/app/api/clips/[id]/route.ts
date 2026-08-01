@@ -3,6 +3,21 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import fs from 'fs';
+import path from 'path';
+
+function getContentType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.mp4':
+      return 'video/mp4';
+    case '.mkv':
+      return 'video/x-matroska';
+    case '.ts':
+      return 'video/mp2t';
+    default:
+      return 'video/mp4';
+  }
+}
 
 export async function GET(
   request: Request,
@@ -34,6 +49,7 @@ export async function GET(
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const range = request.headers.get('range');
+    const contentType = getContentType(filePath);
 
     if (range) {
       const parts = range.replace(/bytes=/, '').split('-');
@@ -46,7 +62,7 @@ export async function GET(
         'Content-Range': `bytes ${start}-${end}/${fileSize}`,
         'Accept-Ranges': 'bytes',
         'Content-Length': chunksize,
-        'Content-Type': 'video/mp4',
+        'Content-Type': contentType,
       };
 
       return new NextResponse(file as any, { status: 206, headers: head as any });
@@ -54,7 +70,7 @@ export async function GET(
 
     const head = {
       'Content-Length': fileSize,
-      'Content-Type': 'video/mp4',
+      'Content-Type': contentType,
     };
     const file = fs.createReadStream(filePath);
     return new NextResponse(file as any, { status: 200, headers: head as any });

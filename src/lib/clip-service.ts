@@ -67,12 +67,18 @@ export async function createClip(
     });
   });
 
+  // Look up the channel name from ChannelAlternative, falling back to channelId
+  const channelAlternative = await db.channelAlternative.findFirst({
+    where: { channelId: recordedMedia.channelId },
+  });
+  const channelName = channelAlternative?.channelName ?? recordedMedia.channelId;
+
   const clip = await db.clip.create({
     data: {
       userId: recordedMedia.userId,
       title: recordedMedia.title,
       channelId: recordedMedia.channelId,
-      channelName: recordedMedia.channelId,
+      channelName,
       startTime,
       endTime,
       filePath: outputFile,

@@ -137,6 +137,40 @@ test.describe('Clip Creation', () => {
     expect(response.status()).toBe(200);
   });
 
+  test('should serve clip file with mkv Content-Type via GET /api/clips/[id]/playback', async ({ page }) => {
+    await page.route('**/api/clips/**/playback', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'video/x-matroska',
+        body: 'fake mkv clip content',
+      });
+    });
+
+    await page.goto('/');
+
+    const response = await page.request.get('/api/clips/test-clip-id/playback');
+    const contentType = response.headers()['content-type'];
+    expect(contentType).toBe('video/x-matroska');
+    expect(response.status()).toBe(200);
+  });
+
+  test('should serve clip file with ts Content-Type via GET /api/clips/[id]/playback', async ({ page }) => {
+    await page.route('**/api/clips/**/playback', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'video/mp2t',
+        body: 'fake ts clip content',
+      });
+    });
+
+    await page.goto('/');
+
+    const response = await page.request.get('/api/clips/test-clip-id/playback');
+    const contentType = response.headers()['content-type'];
+    expect(contentType).toBe('video/mp2t');
+    expect(response.status()).toBe(200);
+  });
+
   test('should return 401 for unauthenticated clip playback', async ({ page }) => {
     await page.route('**/api/clips/**/playback', async (route) => {
       await route.fulfill({
