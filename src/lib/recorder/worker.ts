@@ -32,6 +32,8 @@ async function checkFfmpegRunning(filePath: string): Promise<boolean> {
 
 async function reconcileStartup() {
   console.log('[Recorder Worker] Reconciling startup state...');
+
+  // Reconcile orphaned RecordedMedia records (status: 'recording' but no running FFmpeg process)
   const orphanedMedia = await db.recordedMedia.findMany({
     where: { status: 'recording' },
   });
@@ -42,10 +44,59 @@ async function reconcileStartup() {
       console.log(`[Recorder Worker] Orphaned recording detected for ${media.id}, marking as failed.`);
       await db.recordedMedia.update({
         where: { id: media.id },
-        data: { status: 'failed' },
+        data: { status: 'failed', completedAt: new Date() },
       });
+
+      // Also mark the parent schedule as failed if it's still 'active'
+      if (media.scheduleId) {
+        await db.recordingSchedule.update({
+          where: { id: media.scheduleId },
+          data: { status: 'failed', updatedAt: new Date() },
+        });
+      }
     } else {
       console.log(`[Recorder Worker] Found active detached ffmpeg for ${media.id}.`);
+    }
+  }
+
+  // Reconcile orphaned RecordingSchedule records (status: 'active' but no running FFmpeg process)
+  const activeSchedules = await db.recordingSchedule.findMany({
+    where: { status: 'active' },
+  });
+
+  for (const schedule of activeSchedules) {
+    const proc = activeProcesses.get(schedule.id);
+    if (!proc) {
+      // Also check if there's a RecordedMedia record with status 'recording' for this schedule
+      const activeMedia = schedule.scheduleId
+        ? await db.recordedMedia.findFirst({
+            where: { scheduleId: schedule.scheduleId, status: 'recording' },
+          })
+        : null;
+
+      const hasActiveMedia = activeMedia
+        ? await checkFfmpegRunning(activeMedia.filePath)
+        : false;
+
+      if (!proc && !hasActiveMedia) {
+        console.log(`[Recorder Worker] Orphaned schedule detected for ${schedule.id}, marking as failed.`);
+        await db.recordingSchedule.update({
+          where: { id: schedule.id },
+          data: { status: 'failed', updatedAt: new Date() },
+        });
+
+        // Also update any related RecordedMedia that's still 'recording'
+        if (activeMedia) {
+          await db.recordedMedia.update({
+            where: { id: activeMedia.id },
+            data: { status: 'failed', completedAt: new Date() },
+          });
+        }
+      } else {
+        console.log(`[Recorder Worker] Found active schedule ${schedule.id} with active media or process.`);
+      }
+    } else {
+      console.log(`[Recorder Worker] Found active schedule ${schedule.id} with running process.`);
     }
   }
 }
@@ -78,6 +129,18 @@ async function resolveChannelUrlFallback(channelId: string): Promise<string> {
 
 async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
+
+  // Re-check schedule status before creating any RecordedMedia record.
+  // If the schedule was cancelled (or otherwise changed) while waiting in the queue,
+  // skip creating the record to prevent orphans.
+  const currentSchedule = await db.recordingSchedule.findUnique({
+    where: { id: schedule.id },
+  });
+
+  if (currentSchedule?.status !== 'pending') {
+    console.log(`[Recorder Worker] Schedule ${schedule.id} status is '${currentSchedule?.status}' — skipping recording start.`);
+    return;
+  }
 
   let channelUrl = schedule.channelUrl;
 
@@ -192,7 +255,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
         await db.recordedMedia.update({
           where: { id: media.id },
-          data: { status: finalStatus, fileSize, encoderUsed: encoder },
+          data: { status: finalStatus, fileSize, encoderUsed: encoder, completedAt: new Date() },
         });
 
         await db.recordingSchedule.update({
@@ -209,9 +272,10 @@ async function startRecording(schedule: RecordingSchedule) {
           console.log(`[Recorder Worker] FFmpeg is running successfully with ${encoder}. Recording in progress...`);
           activeProcesses.set(schedule.id, child);
           activeRecordingChannelIds.add(schedule.channelId);
+          const startedAt = new Date();
           db.recordedMedia.update({
             where: { id: media.id },
-            data: { encoderUsed: encoder },
+            data: { encoderUsed: encoder, startedAt },
           }).catch(console.error);
           resolve(true);
         }
