@@ -6,10 +6,10 @@ declare module "next-auth" {
      */
     interface Session {
         user: {
-            /** The user's ID. */
             id: string
+            role: string
             profileName?: string | null
             profileAvatar?: string | null
-        } & DefaultSession["user"] & { role?: string }
+        } & DefaultSession["user"]
     }
 }

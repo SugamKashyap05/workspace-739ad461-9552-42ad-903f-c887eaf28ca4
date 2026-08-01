@@ -39,6 +39,7 @@ export interface FreeContentItem {
   requiresAccount?: boolean;
   notes?: string;
   featured?: boolean;
+  rating?: string;
 }
 
 export interface FreeCatalogFilters {

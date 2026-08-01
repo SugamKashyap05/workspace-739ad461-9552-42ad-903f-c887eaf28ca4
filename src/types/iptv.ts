@@ -21,4 +21,5 @@ export interface EPGProgram {
   title: string;
   desc?: string;
   channel: string;
+  rating?: string;
 }

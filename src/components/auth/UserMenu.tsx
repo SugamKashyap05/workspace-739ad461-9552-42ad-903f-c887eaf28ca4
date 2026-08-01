@@ -30,20 +30,23 @@ export function UserMenu() {
         );
     }
 
-    const displayName = session.user?.profileName || session.user?.name || session.user?.email || "User";
-    const avatarEmoji = session.user?.profileAvatar || "";
+    const displayName =
+        (session.user as { profileName?: string | null; profileAvatar?: string | null }).profileName ||
+        session.user?.name ||
+        session.user?.email ||
+        "User";
+    const avatarEmoji = (session.user as { profileAvatar?: string | null }).profileAvatar || "";
+    const userImage = session.user?.image;
 
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-8 w-8 rounded-full">
                     <Avatar className="h-8 w-8">
-                        {avatarEmoji ? (
-                            <span className="text-xl leading-none">{avatarEmoji}</span>
-                        ) : session.user?.image ? (
-                            <AvatarImage src={session.user.image} alt={displayName} />
-                        ) : null}
-                        <AvatarFallback>{displayName[0]?.toUpperCase() || <User className="h-4 w-4" />}</AvatarFallback>
+                        {userImage ? <AvatarImage src={userImage} alt={displayName} /> : null}
+                        <AvatarFallback>
+                            {avatarEmoji || displayName[0]?.toUpperCase() || <User className="h-4 w-4" />}
+                        </AvatarFallback>
                     </Avatar>
                 </Button>
             </DropdownMenuTrigger>
