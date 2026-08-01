@@ -235,6 +235,31 @@ async function checkSchedules() {
   }
 }
 
+export async function cancelRecording(scheduleId: string): Promise<boolean> {
+  const proc = activeProcesses.get(scheduleId);
+  if (!proc) {
+    return false;
+  }
+
+  console.log(`[Recorder Worker] Cancelling recording for schedule ${scheduleId}`);
+
+  try {
+    proc.kill('SIGTERM');
+  } catch (err) {
+    console.error(`[Recorder Worker] Error killing process for ${scheduleId}:`, err);
+  }
+
+  activeProcesses.delete(scheduleId);
+
+  // Update any related RecordedMedia records to 'failed'
+  await db.recordedMedia.updateMany({
+    where: { scheduleId },
+    data: { status: 'failed' },
+  });
+
+  return true;
+}
+
 let recorderInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startRecorderWorker(): () => void {

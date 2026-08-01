@@ -230,6 +230,7 @@ model RecordedMedia {
   duration          Int?     // in seconds
   status            String   // recording | completed | failed | interrupted
   encoderUsed       String?  // h264_nvenc | libx264
+  error             String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
