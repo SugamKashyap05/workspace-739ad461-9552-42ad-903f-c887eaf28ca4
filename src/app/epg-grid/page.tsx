@@ -45,10 +45,11 @@ export default function EPGGridPage() {
         const playlistRes = await fetch(
           `/api/iptv/channels?country=${selectedCountry}&source=iptv-org`
         );
-        if (playlistRes.ok) {
-          const data = await playlistRes.json();
-          setChannels(data.channels || []);
+        if (!playlistRes.ok) {
+          throw new Error(`Failed to fetch channels: ${playlistRes.status}`);
         }
+        const data = await playlistRes.json();
+        setChannels(data.channels || []);
 
         // Fetch EPG data for all channels
         const epgPromises = (data.channels || []).slice(0, 30).map(async (ch: ExtendedChannel) => {
