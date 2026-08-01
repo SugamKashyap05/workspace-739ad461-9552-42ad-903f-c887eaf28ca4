@@ -22,7 +22,9 @@ import {
   Square,
   Sound,
   Headphones,
+  Circle,
 } from 'lucide-react';
+import { useRecordingControl } from './recording-control';
 import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
@@ -151,6 +153,9 @@ function VideoPlayer({
   const [clipCreating, setClipCreating] = useState(false);
   const [clipTitle, setClipTitle] = useState('');
   const [clipTitleOpen, setClipTitleOpen] = useState(false);
+
+  // Recording control
+  const { handleRecordChannel, handleStopRecording, isRecording } = useRecordingControl();
 
   // Sync video visibility with background audio mode
   useEffect(() => {
@@ -412,6 +417,42 @@ function VideoPlayer({
                   <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-white animate-pulse' : 'bg-gray-400'}`} />
                   LIVE
                 </Button>
+
+                {/* Recording Status */}
+                {isRecording ? (
+                  <Badge variant="destructive" className="flex items-center gap-1 h-8 text-xs">
+                    <Circle className="h-2 w-2 animate-pulse" />
+                    Recording
+                  </Badge>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2 bg-black/50 text-white/70 border-white/20 hover:bg-white/20 hover:text-white text-xs gap-1"
+                    onClick={() => {
+                      if (selectedChannel) {
+                        handleRecordChannel(selectedChannel.id, selectedChannel.name, selectedChannel.url);
+                      }
+                    }}
+                    title="Record this channel"
+                  >
+                    <Circle className="h-3 w-3" />
+                    Record
+                  </Button>
+                )}
+
+                {isRecording && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2 bg-red-600/30 text-white border-red-500/30 hover:bg-red-600/50 text-xs gap-1"
+                    onClick={() => handleStopRecording()}
+                    title="Stop recording"
+                  >
+                    <Square className="h-3 w-3" />
+                    Stop
+                  </Button>
+                )}
 
                 <Select value={selectedQuality} onValueChange={(val) => onQualityChange?.(val as QualityValue)}>
                   <SelectTrigger className="w-24 h-8 bg-black/50 text-white border-white/20">
