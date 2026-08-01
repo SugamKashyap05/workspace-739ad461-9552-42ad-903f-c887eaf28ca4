@@ -1,6 +1,36 @@
 import { db } from '@/lib/db';
 
 /**
+ * Resolves the channel URL for a given channelId by:
+ * 1. Looking for an existing RecordingSchedule with the same channelId and non-empty channelUrl
+ * 2. Falling back to ChannelAlternative where channelId matches
+ * Returns the resolved URL or an empty string if not found.
+ */
+async function resolveChannelUrl(channelId: string): Promise<string> {
+  const existingSchedule = await db.recordingSchedule.findFirst({
+    where: {
+      channelId,
+      channelUrl: { not: '' },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (existingSchedule?.channelUrl) {
+    return existingSchedule.channelUrl;
+  }
+
+  const alternative = await db.channelAlternative.findFirst({
+    where: { channelId },
+  });
+
+  if (alternative?.channelUrl) {
+    return alternative.channelUrl;
+  }
+
+  return '';
+}
+
+/**
  * Finds upcoming episodes for all active series recordings
  * and ensures RecordingSchedule records exist for each.
  * Called periodically by the recorder worker.
@@ -35,11 +65,13 @@ export async function ensureSeriesSchedules(): Promise<number> {
       });
 
       if (!existing) {
+        const channelUrl = await resolveChannelUrl(episode.channelId);
+
         await db.recordingSchedule.create({
           data: {
             userId: series.userId,
             channelId: episode.channelId,
-            channelUrl: '', // Will be filled by the worker from channel lookup
+            channelUrl,
             programId: episode.id,
             title: episode.title,
             start: new Date(episode.start.getTime() - 2 * 60 * 1000),

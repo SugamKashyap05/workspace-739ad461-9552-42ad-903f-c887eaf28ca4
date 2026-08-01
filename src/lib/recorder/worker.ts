@@ -48,10 +48,52 @@ async function reconcileStartup() {
   }
 }
 
+async function resolveChannelUrlFallback(channelId: string): Promise<string> {
+  // 1. Try ChannelAlternative where channelId matches
+  const alternative = await db.channelAlternative.findFirst({
+    where: { channelId },
+  });
+
+  if (alternative?.channelUrl) {
+    return alternative.channelUrl;
+  }
+
+  // 2. Try existing RecordingSchedule with same channelId and non-empty channelUrl
+  const existingSchedule = await db.recordingSchedule.findFirst({
+    where: {
+      channelId,
+      channelUrl: { not: '' },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (existingSchedule?.channelUrl) {
+    return existingSchedule.channelUrl;
+  }
+
+  return '';
+}
+
 async function startRecording(
   schedule: { id: string; title: string; channelUrl: string; userId: string; channelId: string },
 ) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
+
+  let channelUrl = schedule.channelUrl;
+
+  if (!channelUrl) {
+    console.warn(`[Recorder Worker] Schedule ${schedule.id} has empty channelUrl, attempting fallback resolution.`);
+    channelUrl = await resolveChannelUrlFallback(schedule.channelId);
+
+    if (!channelUrl) {
+      console.warn(`[Recorder Worker] Could not resolve channelUrl for schedule ${schedule.id} (channelId: ${schedule.channelId}). Marking as failed.`);
+      await db.recordingSchedule.update({
+        where: { id: schedule.id },
+        data: { status: 'failed', updatedAt: new Date() },
+      });
+      return;
+    }
+  }
 
   const fileName = `${schedule.id}-${Date.now()}.mp4`;
   const filePath = path.join(RECORDINGS_DIR, fileName);
@@ -75,7 +117,7 @@ async function startRecording(
   const tryFfmpeg = (encoder: 'h264_nvenc' | 'libx264'): Promise<boolean> => {
     return new Promise((resolve) => {
       console.log(`[Recorder Worker] Attempting FFmpeg with encoder: ${encoder}`);
-      console.log(`[Recorder Worker] Stream URL: ${schedule.channelUrl}`);
+      console.log(`[Recorder Worker] Stream URL: ${channelUrl}`);
       console.log(`[Recorder Worker] Output file: ${filePath}`);
 
       const ffmpegArgs = [
@@ -83,7 +125,7 @@ async function startRecording(
         '-reconnect', '1',
         '-reconnect_streamed', '1',
         '-reconnect_delay_max', '5',
-        '-i', schedule.channelUrl,
+        '-i', channelUrl,
         '-c:v', encoder,
         '-preset', 'fast',
         '-c:a', 'aac',
