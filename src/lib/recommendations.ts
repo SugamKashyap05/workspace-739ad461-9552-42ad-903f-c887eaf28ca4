@@ -53,7 +53,7 @@ export async function getRecommendations(userId: string): Promise<Recommendation
       where: {
         reliabilityScore: { gte: 60 },
         OR: topCategories.map((cat) => ({
-          channelName: { contains: cat, mode: 'insensitive' as const },
+          channelName: { contains: cat },
         })),
       },
       orderBy: { reliabilityScore: 'desc' },
