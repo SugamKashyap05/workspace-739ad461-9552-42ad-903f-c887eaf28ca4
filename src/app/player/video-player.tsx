@@ -20,6 +20,7 @@ import {
   Star,
   Clipboard,
   Square,
+  Sound,
 } from 'lucide-react';
 import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
@@ -145,6 +146,9 @@ function VideoPlayer({
   const [clipCreating, setClipCreating] = useState(false);
   const [clipTitle, setClipTitle] = useState('');
   const [clipTitleOpen, setClipTitleOpen] = useState(false);
+
+  // Background audio mode state
+  const [isBackgroundAudioEnabled, setIsBackgroundAudioEnabled] = useState(false);
 
   const handleClipStart = () => {
     if (videoRef.current) {
