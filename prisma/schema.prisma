@@ -14,18 +14,18 @@ datasource db {
 }
 
 model Account {
-  id                 String  @id @default(cuid())
-  userId             String
-  type               String
-  provider           String
-  providerAccountId  String
-  refresh_token      String?
-  access_token       String?
-  expires_at         Int?
-  token_type         String?
-  scope              String?
-  id_token           String?
-  session_state      String?
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -41,25 +41,25 @@ model Session {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
-  password      String?   // For credentials provider
-  accounts      Account[]
-  sessions      Session[]
+  id                 String              @id @default(cuid())
+  name               String?
+  email              String?             @unique
+  emailVerified      DateTime?
+  image              String?
+  password           String? // For credentials provider
+  accounts           Account[]
+  sessions           Session[]
   recordingSchedules RecordingSchedule[]
   recordedMedia      RecordedMedia[]
-  seriesRecordings SeriesRecording[]
-  reminders     Reminder[]
-  watchlistItems WatchlistItem[]
-  clips          Clip[]
-  createdAt      DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  role          String    @default("USER") // "USER" or "ADMIN"
-  profileName   String?
-  profileAvatar String?
+  seriesRecordings   SeriesRecording[]
+  reminders          Reminder[]
+  watchlistItems     WatchlistItem[]
+  clips              Clip[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  role               String              @default("USER") // "USER" or "ADMIN"
+  profileName        String?
+  profileAvatar      String?
 }
 
 model VerificationToken {
@@ -104,67 +104,67 @@ model WatchHistory {
   channelCountry String?
   channelSource  String   @default("iptv-org")
   watchedAt      DateTime @default(now())
-  lastPosition   Int?     // Last playback position in milliseconds
+  lastPosition   Int? // Last playback position in milliseconds
 }
 
 model ChannelFeedback {
-  id          String   @id @default(cuid())
-  userId      String?
-  reporterType String   @default("USER_MANUAL") // "USER_MANUAL" | "SYSTEM_AUTO"
-  channelId   String
-  channelName String
-  channelUrl  String
+  id            String   @id @default(cuid())
+  userId        String?
+  reporterType  String   @default("USER_MANUAL") // "USER_MANUAL" | "SYSTEM_AUTO"
+  channelId     String
+  channelName   String
+  channelUrl    String
   channelSource String   @default("iptv-org")
-  issueType   String   // "broken", "low_quality", "wrong_content", "other"
-  description String?
-  createdAt   DateTime @default(now())
+  issueType     String // "broken", "low_quality", "wrong_content", "other"
+  description   String?
+  createdAt     DateTime @default(now())
 }
 
 model ChannelStats {
-  id              String   @id @default(cuid())
-  channelId       String
-  channelName     String
-  channelSource   String   @default("iptv-org")
-  viewCount       Int      @default(0)
-  favoriteCount   Int      @default(0)
-  brokenCount    Int      @default(0) // Number of broken reports
-  lastWatched     DateTime?
+  id               String    @id @default(cuid())
+  channelId        String
+  channelName      String
+  channelSource    String    @default("iptv-org")
+  viewCount        Int       @default(0)
+  favoriteCount    Int       @default(0)
+  brokenCount      Int       @default(0) // Number of broken reports
+  lastWatched      DateTime?
   lastBrokenReport DateTime?
-  reliabilityScore Float    @default(100.0) // 0-100 based on feedback
-  updatedAt       DateTime @updatedAt
+  reliabilityScore Float     @default(100.0) // 0-100 based on feedback
+  updatedAt        DateTime  @updatedAt
 
   @@unique([channelId, channelSource])
 }
 
 model ChannelHealth {
-  id                  String   @id @default(cuid())
+  id                  String    @id @default(cuid())
   channelId           String
   channelName         String?
   channelSource       String
   lastProbeAt         DateTime?
-  lastStatus          String   @default("unknown") // "healthy" | "failed" | "unverified" | "unknown"
+  lastStatus          String    @default("unknown") // "healthy" | "failed" | "unverified" | "unknown"
   lastErrorType       String?
   httpStatus          Int?
-  consecutiveFailures Int      @default(0)
-  isSoftDisabled      Boolean  @default(false)
+  consecutiveFailures Int       @default(0)
+  isSoftDisabled      Boolean   @default(false)
   checkedUrl          String?
   resolvedUrl         String?
-  updatedAt           DateTime @updatedAt
+  updatedAt           DateTime  @updatedAt
 
   @@unique([channelId, channelSource])
 }
 
 model SystemLock {
   key       String   @id
-  lockedAt DateTime
+  lockedAt  DateTime
   owner     String?
   updatedAt DateTime @updatedAt
 }
 
 model ChannelAlternative {
-  id              String   @id @default(cuid())
-  primaryChannelId  String   // ID of the original channel
-  channelId        String   // ID of the alternative channel
+  id               String   @id @default(cuid())
+  primaryChannelId String // ID of the original channel
+  channelId        String // ID of the alternative channel
   channelName      String
   channelUrl       String
   channelSource    String
@@ -185,54 +185,58 @@ model SystemLog {
   level     String
   message   String
   timestamp DateTime @default(now())
-  source    String   // "main" | "admin"
+  source    String // "main" | "admin"
 }
 
 model EpgProgram {
-  id          String   @id @default(cuid())
-  channelId   String
-  showId      String?
-  show        Show?    @relation(fields: [showId], references: [id])
-  title       String
-  description String?
-  start       DateTime
-  end         DateTime
-  createdAt   DateTime @default(now())
+  id                 String              @id @default(cuid())
+  channelId          String
+  showId             String?
+  show               Show?               @relation(fields: [showId], references: [id])
+  recordingSchedules RecordingSchedule[]
+  title              String
+  description        String?
+  start              DateTime
+  end                DateTime
+  createdAt          DateTime            @default(now())
 
   @@index([channelId, start, end])
 }
 
 model RecordingSchedule {
-  id                String   @id @default(cuid())
+  id                String      @id @default(cuid())
   userId            String
   channelId         String
   channelUrl        String
-  programId         String?  // Optional link to EpgProgram
+  programId         String? // Optional link to EpgProgram
+  program           EpgProgram? @relation(fields: [programId], references: [id])
   title             String
   start             DateTime
   end               DateTime
-  concurrencyPolicy String   @default("prioritize_recording")
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-  status            String   @default("pending") // pending | active | completed | failed | cancelled
+  concurrencyPolicy String      @default("prioritize_recording")
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  status            String      @default("pending") // pending | active | completed | failed | cancelled
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordedMedia RecordedMedia[]
 }
 
 model RecordedMedia {
-  id                String   @id @default(cuid())
-  userId            String
-  channelId         String
-  scheduleId        String?
-  title             String
-  filePath          String
-  fileSize          BigInt?
-  duration          Int?     // in seconds
-  status            String   // recording | completed | failed | interrupted
-  encoderUsed       String?  // h264_nvenc | libx264
-  error             String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id          String             @id @default(cuid())
+  userId      String
+  channelId   String
+  scheduleId  String?
+  schedule    RecordingSchedule? @relation(fields: [scheduleId], references: [id])
+  title       String
+  filePath    String
+  fileSize    BigInt?
+  duration    Int? // in seconds
+  status      String // recording | completed | failed | interrupted
+  encoderUsed String? // h264_nvenc | libx264
+  error       String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -256,27 +260,27 @@ model Clip {
   title       String
   channelId   String
   channelName String
-  startTime   Int      // seconds into the stream
-  endTime     Int      // seconds into the stream
+  startTime   Int // seconds into the stream
+  endTime     Int // seconds into the stream
   filePath    String
-  duration    Int      // seconds
+  duration    Int // seconds
   createdAt   DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Show {
-  id          String    @id @default(cuid())
-  tvgId       String?   @unique
-  name        String
-  description String?
-  genre       String
-  network     String?
-  logo        String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  programs    EpgProgram[]
-  episodes    Episode[]
+  id               String            @id @default(cuid())
+  tvgId            String?           @unique
+  name             String
+  description      String?
+  genre            String
+  network          String?
+  logo             String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  programs         EpgProgram[]
+  episodes         Episode[]
   seriesRecordings SeriesRecording[]
 }
 
@@ -289,7 +293,7 @@ model Episode {
   season      Int?
   episode     Int?
   airDate     DateTime
-  duration    Int?    // seconds
+  duration    Int? // seconds
   tvgId       String?
   createdAt   DateTime @default(now())
 }
@@ -309,7 +313,7 @@ model SeriesRecording {
 }
 
 model Reminder {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   userId       String
   programId    String
   channelId    String
@@ -317,8 +321,8 @@ model Reminder {
   programTitle String
   startTime    DateTime
   notifiedAt   DateTime?
-  createdAt    DateTime @default(now())
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, programId])
 }
