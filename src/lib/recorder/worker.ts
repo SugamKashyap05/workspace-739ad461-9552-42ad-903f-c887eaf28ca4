@@ -68,9 +68,9 @@ async function reconcileStartup() {
     const proc = activeProcesses.get(schedule.id);
     if (!proc) {
       // Also check if there's a RecordedMedia record with status 'recording' for this schedule
-      const activeMedia = schedule.scheduleId
+      const activeMedia = schedule.id
         ? await db.recordedMedia.findFirst({
-            where: { scheduleId: schedule.scheduleId, status: 'recording' },
+            where: { scheduleId: schedule.id, status: 'recording' },
           })
         : null;
 
