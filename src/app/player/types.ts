@@ -1,4 +1,4 @@
-export type TabValue = 'all' | 'favorites' | 'history' | 'trending' | 'episodes';
+export type TabValue = 'all' | 'favorites' | 'watchlist' | 'history' | 'trending' | 'episodes';
 export type QualityValue = 'auto' | '360p' | '480p' | '720p' | '1080p';
 export type SelectorSourceValue = 'iptv-org' | 'free-tv' | 'legal-plus' | 'all';
 

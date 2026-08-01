@@ -78,6 +78,7 @@ export default function IPTVPlayer() {
   const [feedbackType, setFeedbackType] = useState<string>('broken');
   const [feedbackDesc, setFeedbackDesc] = useState('');
   const [favorites, setFavorites] = useState<any[]>([]);
+  const [watchlist, setWatchlist] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
   const [trending, setTrending] = useState<any[]>([]);
   const [recommendations, setRecommendations] = useState<any[]>([]);
@@ -207,6 +208,7 @@ export default function IPTVPlayer() {
   useEffect(() => {
     if (session?.user) {
       fetchFavorites();
+      fetchWatchlist();
       fetchHistory();
       fetchRecommendations();
     }
@@ -487,6 +489,50 @@ export default function IPTVPlayer() {
       }
     } catch (error) {
       console.error('Error fetching favorites:', error);
+    }
+  };
+
+  const fetchWatchlist = async () => {
+    try {
+      const response = await fetch(`/api/watchlist`);
+      if (response.ok) {
+        const data = await response.json();
+        setWatchlist(data);
+      }
+    } catch (error) {
+      console.error('Error fetching watchlist:', error);
+    }
+  };
+
+  const addToWatchlist = async (channel: ExtendedChannel) => {
+    try {
+      const response = await fetch('/api/watchlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelId: channel.id,
+          channelName: channel.name,
+          channelUrl: channel.url,
+        }),
+      });
+      if (response.ok) {
+        fetchWatchlist();
+      }
+    } catch (error) {
+      console.error('Error adding to watchlist:', error);
+    }
+  };
+
+  const removeFromWatchlist = async (itemId: string) => {
+    try {
+      const response = await fetch(`/api/watchlist/${itemId}`, {
+        method: 'DELETE',
+      });
+      if (response.ok) {
+        fetchWatchlist();
+      }
+    } catch (error) {
+      console.error('Error removing from watchlist:', error);
     }
   };
 
@@ -1103,9 +1149,13 @@ export default function IPTVPlayer() {
             setIsLowLatency={setIsLowLatency}
             setActiveTab={setActiveTab}
             onAddToFavorites={addToFavorites}
+            watchlist={watchlist}
+            onAddToWatchlist={addToWatchlist}
+            onRemoveFromWatchlist={removeFromWatchlist}
             onRecordChannel={handleRecordChannel}
             onFetchPlaylist={fetchPlaylist}
             isFavorite={isFavorite}
+            isInWatchlist={(id) => watchlist.some(w => w.channelId === id)}
             getLegacyAwareSourceName={getLegacyAwareSourceName}
             getReliabilityColor={getReliabilityColor}
             getReliabilityBadge={getReliabilityBadge}

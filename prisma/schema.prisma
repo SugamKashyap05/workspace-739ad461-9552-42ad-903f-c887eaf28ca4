@@ -233,6 +233,19 @@ model RecordedMedia {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+model WatchlistItem {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  channelName String
+  channelUrl  String
+  addedAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channelId])
+}
+
 model Clip {
   id          String   @id @default(cuid())
   userId      String

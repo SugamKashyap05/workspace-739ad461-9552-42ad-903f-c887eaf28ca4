@@ -18,6 +18,7 @@ import {
   Zap,
   Moon,
   Star,
+  Plus,
   Clock,
   TrendingUp,
   ListVideo,
@@ -41,6 +42,7 @@ interface ChannelListProps {
   sleepTimer: number | null;
   isLowLatency: boolean;
   favorites: any[];
+  watchlist: any[];
   history: any[];
   trending: any[];
   episodes: any[];
@@ -62,9 +64,12 @@ interface ChannelListProps {
   setIsLowLatency: (val: boolean) => void;
   setActiveTab: (tab: TabValue) => void;
   onAddToFavorites: (channel: ExtendedChannel) => void;
+  onAddToWatchlist: (channel: ExtendedChannel) => void;
+  onRemoveFromWatchlist: (channelId: string) => void;
   onRecordChannel: (channelId: string, channelName: string, channelUrl: string) => void;
   onFetchPlaylist: () => void;
   isFavorite: (channelId: string) => boolean;
+  isInWatchlist: (channelId: string) => boolean;
   getLegacyAwareSourceName: (source: string) => string;
   getReliabilityColor: (score: number) => string;
   getReliabilityBadge: (score: number) => { color: string; text: string };
@@ -84,6 +89,7 @@ function ChannelList({
   sleepTimer,
   isLowLatency,
   favorites,
+  watchlist,
   history,
   trending,
   episodes,
@@ -105,9 +111,12 @@ function ChannelList({
   setIsLowLatency,
   setActiveTab,
   onAddToFavorites,
+  onAddToWatchlist,
+  onRemoveFromWatchlist,
   onRecordChannel,
   onFetchPlaylist,
   isFavorite,
+  isInWatchlist,
   getLegacyAwareSourceName,
   getReliabilityColor,
   getReliabilityBadge,
@@ -127,6 +136,9 @@ function ChannelList({
               <TabsTrigger value="all" className="text-xs px-1">All</TabsTrigger>
               <TabsTrigger value="favorites" className="text-xs px-1">
                 <Star className="h-3 w-3 mr-1" /> Fav
+              </TabsTrigger>
+              <TabsTrigger value="watchlist" className="text-xs px-1">
+                <Plus className="h-3 w-3 mr-1" /> My List
               </TabsTrigger>
               <TabsTrigger value="history" className="text-xs px-1">
                 <Clock className="h-3 w-3 mr-1" /> Hist
@@ -321,6 +333,19 @@ function ChannelList({
                             >
                               <Circle className="h-4 w-4 fill-current" />
                             </Button>
+                            <Plus
+                              className={`h-4 w-4 cursor-pointer ${isInWatchlist(channel.id) ? 'text-blue-400 fill-blue-400' : 'text-muted-foreground hover:text-blue-400'}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isInWatchlist(channel.id)) {
+                                  const item = watchlist.find(w => w.channelId === channel.id);
+                                  if (item) onRemoveFromWatchlist(item.id);
+                                } else {
+                                  onAddToWatchlist(channel);
+                                }
+                              }}
+                              title="Add to My List"
+                            />
                             <Star
                               className={`h-4 w-4 ${isFavorite(channel.id) ? 'fill-yellow-400 text-yellow-400' : ''}`}
                             />
@@ -411,6 +436,61 @@ function ChannelList({
                   <div className="text-center py-8 text-muted-foreground">
                     <p>No favorites yet</p>
                     <p className="text-xs mt-1">Click the star icon to add favorites</p>
+                  </div>
+                )}
+              </ScrollArea>
+            </TabsContent>
+
+            <TabsContent value="watchlist" className="mt-4 flex-1">
+              <ScrollArea className="h-[400px]">
+                {watchlist.length > 0 ? (
+                  <div className="space-y-2 p-2">
+                    {watchlist.map((item) => (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setSelectedChannel({
+                            id: item.channelId,
+                            name: item.channelName,
+                            url: item.channelUrl || '',
+                            logo: undefined,
+                            category: undefined,
+                            language: undefined,
+                            country: undefined,
+                            tvgId: undefined,
+                            source: 'iptv-org',
+                            alternatives: [],
+                            reliabilityScore: 100,
+                            isSoftDisabled: false,
+                            healthStatus: 'healthy',
+                            lastStatus: 'healthy',
+                            healthErrorType: null,
+                          } as ExtendedChannel);
+                        }}
+                        className="w-full text-left p-3 rounded-lg bg-secondary/50 hover:bg-secondary transition-colors flex items-center gap-3"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium truncate text-sm">{item.channelName}</p>
+                        </div>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveFromWatchlist(item.id);
+                          }}
+                          title="Remove from My List"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                        </Button>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <p>No channels in your list yet</p>
+                    <p className="text-xs mt-1">Click the + icon on any channel to add it</p>
                   </div>
                 )}
               </ScrollArea>
