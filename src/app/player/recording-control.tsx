@@ -21,7 +21,6 @@ export function useRecordingControl() {
     try {
       const now = new Date();
       const end = new Date(now.getTime() + 2 * 60 * 60 * 1000); // default 2 hours
-      const programId = `manual-${now.getTime()}`;
 
       const res = await fetch('/api/dvr/schedule', {
         method: 'POST',
@@ -29,7 +28,6 @@ export function useRecordingControl() {
         body: JSON.stringify({
           channelId,
           channelUrl,
-          programId,
           title: `${channelName} (Live Recording)`,
           start: now.toISOString(),
           end: end.toISOString(),

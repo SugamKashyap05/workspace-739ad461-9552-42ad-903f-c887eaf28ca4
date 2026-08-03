@@ -4,11 +4,13 @@ import path from 'path';
 import { db } from '@/lib/db';
 import { ensureSeriesSchedules } from '@/lib/series-recording';
 import { getSystemConfig } from '@/lib/config';
+import { validateStreamUrl } from '@/lib/validate-url';
 import { RecordingSchedule } from '@prisma/client';
 
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
+const inFlightSchedules = new Set<string>();
 
 if (!fs.existsSync(RECORDINGS_DIR)) {
   fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
@@ -130,6 +132,13 @@ async function resolveChannelUrlFallback(channelId: string): Promise<string> {
 async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
+  // Guard against duplicate recording: if already in-flight or active, skip.
+  if (inFlightSchedules.has(schedule.id) || activeProcesses.has(schedule.id)) {
+    console.log(`[Recorder Worker] Schedule ${schedule.id} is already in-flight or active — skipping.`);
+    return;
+  }
+  inFlightSchedules.add(schedule.id);
+
   // Re-check schedule status before creating any RecordedMedia record.
   // If the schedule was cancelled (or otherwise changed) while waiting in the queue,
   // skip creating the record to prevent orphans.
@@ -139,6 +148,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
   if (currentSchedule?.status !== 'pending') {
     console.log(`[Recorder Worker] Schedule ${schedule.id} status is '${currentSchedule?.status}' — skipping recording start.`);
+    inFlightSchedules.delete(schedule.id);
     return;
   }
 
@@ -150,12 +160,26 @@ async function startRecording(schedule: RecordingSchedule) {
 
     if (!channelUrl) {
       console.warn(`[Recorder Worker] Could not resolve channelUrl for schedule ${schedule.id} (channelId: ${schedule.channelId}). Marking as failed.`);
+      inFlightSchedules.delete(schedule.id);
       await db.recordingSchedule.update({
         where: { id: schedule.id },
         data: { status: 'failed', updatedAt: new Date() },
       });
       return;
     }
+  }
+
+  // Validate the channel URL before passing it to FFmpeg.
+  // Block file://, data:, javascript: URIs and private/internal IPs to mitigate SSRF.
+  const urlCheck = validateStreamUrl(channelUrl);
+  if (!urlCheck.valid) {
+    console.warn(`[Recorder Worker] Schedule ${schedule.id} has blocked channelUrl (${urlCheck.reason}). Marking as failed.`);
+    inFlightSchedules.delete(schedule.id);
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed', updatedAt: new Date() },
+    });
+    return;
   }
 
   const fileName = `${schedule.id}-${Date.now()}.mp4`;
@@ -242,6 +266,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
         activeProcesses.delete(schedule.id);
         activeRecordingChannelIds.delete(schedule.channelId);
+        inFlightSchedules.delete(schedule.id);
 
         let finalStatus = 'completed';
         if (code !== 0 && code !== 255) {
@@ -322,12 +347,14 @@ async function checkSchedules() {
       break;
     }
 
-    if (!activeProcesses.has(schedule.id)) {
-      startRecording(schedule).catch((err) => {
+    if (!activeProcesses.has(schedule.id) && !inFlightSchedules.has(schedule.id)) {
+      try {
+        await startRecording(schedule);
+      } catch (err) {
         console.error(`[Recorder Worker] Failed to start recording for ${schedule.id}:`, err);
-      });
+      }
     } else {
-      console.log(`[Recorder Worker] Schedule ${schedule.id} is already actively recording.`);
+      console.log(`[Recorder Worker] Schedule ${schedule.id} is already active or in-flight.`);
     }
   }
 
@@ -356,19 +383,22 @@ async function checkSchedules() {
 
 export async function cancelRecording(scheduleId: string): Promise<boolean> {
   const proc = activeProcesses.get(scheduleId);
-  if (!proc) {
+  const inFlight = inFlightSchedules.has(scheduleId);
+
+  if (!proc && !inFlight) {
     return false;
   }
 
   console.log(`[Recorder Worker] Cancelling recording for schedule ${scheduleId}`);
 
   try {
-    proc.kill('SIGTERM');
+    proc?.kill('SIGTERM');
   } catch (err) {
     console.error(`[Recorder Worker] Error killing process for ${scheduleId}:`, err);
   }
 
   activeProcesses.delete(scheduleId);
+  inFlightSchedules.delete(scheduleId);
   // Remove from channel IDs set — will be cleaned up by the close handler as well,
   // but we do it here for immediacy.
   const mediaRecords = await db.recordedMedia.findMany({
@@ -398,6 +428,12 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
     data: { status: 'failed', error: 'Recording cancelled by user' },
   });
 
+  // Mark the schedule as cancelled so it stays consistent in the DB
+  await db.recordingSchedule.update({
+    where: { id: scheduleId },
+    data: { status: 'cancelled', updatedAt: new Date() },
+  });
+
   return true;
 }
 
@@ -405,7 +441,9 @@ let recorderInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startRecorderWorker(): () => void {
   console.log('[Recorder Worker] Starting...');
-  reconcileStartup();
+  reconcileStartup().catch((err) => {
+    console.error('[Recorder Worker] Error during startup reconciliation:', err);
+  });
 
   // Ensure series recording schedules are created for active series recordings
   ensureSeriesSchedules().catch((err) => {
@@ -413,7 +451,9 @@ export function startRecorderWorker(): () => void {
   });
 
   recorderInterval = setInterval(checkSchedules, 60_000);
-  checkSchedules();
+  checkSchedules().catch((err) => {
+    console.error('[Recorder Worker] Error checking schedules:', err);
+  });
 
   // Fire-and-forget: log the configured max concurrency on startup
   getMaxConcurrentFFmpeg().then((maxConcurrent) => {

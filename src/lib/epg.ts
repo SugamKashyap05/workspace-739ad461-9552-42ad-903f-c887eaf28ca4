@@ -134,50 +134,24 @@ export function getCurrentProgram(epgData: Record<string, EPGProgram[]>, tvgId: 
 }
 
 function parseXMLTVDate(dateStr: string): Date {
-    // Basic parser for "20080715003000 -0600"
     if (!dateStr) return new Date(0);
 
-    const year = parseInt(dateStr.substring(0, 4));
-    const month = parseInt(dateStr.substring(4, 6)) - 1;
-    const day = parseInt(dateStr.substring(6, 8));
-    const hour = parseInt(dateStr.substring(8, 10));
-    const minute = parseInt(dateStr.substring(10, 12));
-    const second = parseInt(dateStr.substring(12, 14));
-
-    // Timezone: +0000 or -0500
-    // If we assume UTC if missing or handle it
-    // Using Date.UTC and offsets is complex.
-    // Simple approach: construct string "YYYY-MM-DDTHH:mm:ss.000Z" and adjust?
-
-    // Regex for timezone
-    const tzSign = dateStr.includes('-') ? -1 : 1;
-    // ... Actually implementing full robust parser is tricky. 
-    // Most iptv-org EPGs use +0000.
-
-    // Let's assume UTC for now or basic offset handling.
-    // Ideally use a library but avoiding heavy deps.
-
-    // Let's just assume local parsing if we can't do full ISO.
-    // Actually, usually it's easier to just format it to ISO string.
-
+    // XMLTV dates look like "20080715003000 +0000" or "20080715003000-0600".
+    // The spec says times without an explicit timezone offset are UTC.
     const isoString = `${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}T${dateStr.substring(8, 10)}:${dateStr.substring(10, 12)}:${dateStr.substring(12, 14)}`;
 
-    // If explicit timezone:
-    const split = dateStr.split(' ');
-    if (split.length > 1) {
-        // split[1] is "+0000"
-        const offset = split[1];
-        const offsetHours = parseInt(offset.substring(1, 3));
-        const offsetMins = parseInt(offset.substring(3, 5));
-        const totalOffsetMins = (offsetHours * 60 + offsetMins) * (offset.startsWith('-') ? 1 : -1);
-        // Invert sign because "Start" + offset = UTC? No.
-        // XMLTV time "200:30 -0500" means 00:30 in -0500 timezone.
-
-        // We can just append the offset to ISO string if supported
-        // YYYY-MM-DDTHH:mm:ss-05:00
-        const isoWithTz = `${isoString}${offset.substring(0, 3)}:${offset.substring(3, 5)}`;
-        return new Date(isoWithTz);
+    // If there's a timezone offset (space before it), append it to make the date timezone-aware.
+    const spaceIdx = dateStr.indexOf(' ');
+    if (spaceIdx !== -1 && spaceIdx + 1 < dateStr.length) {
+        const offset = dateStr.substring(spaceIdx + 1).trim();
+        if (offset.length >= 5) {
+            const sign = offset[0] === '-' ? '-' : '+';
+            const hh = offset.substring(1, 3);
+            const mm = offset.substring(3, 5);
+            return new Date(`${isoString}${sign}${hh}:${mm}`);
+        }
     }
 
-    return new Date(isoString); // defaults to local
+    // No timezone offset present: XMLTV specifies this means UTC.
+    return new Date(`${isoString}Z`);
 }

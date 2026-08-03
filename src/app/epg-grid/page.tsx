@@ -55,8 +55,8 @@ export default function EPGGridPage() {
         const epgPromises = (data.channels || []).slice(0, 30).map(async (ch: ExtendedChannel) => {
           if (!ch.tvgId) return null;
           try {
-            const res = await fetch(`/api/epg/${ch.id}`);
-            if (res.ok) return { channelId: ch.id, tvgId: ch.tvgId, programs: await res.json() };
+            const res = await fetch(`/api/epg/${ch.tvgId}`);
+            if (res.ok) return { tvgId: ch.tvgId, programs: await res.json() };
           } catch {
             return null;
           }
@@ -66,7 +66,7 @@ export default function EPGGridPage() {
         const results = (await Promise.all(epgPromises)).filter(Boolean) as any[];
         const epgMap: Record<string, any[]> = {};
         for (const result of results) {
-          epgMap[result.channelId] = result.programs;
+          epgMap[result.tvgId] = result.programs;
         }
         setEpgData(epgMap);
       } catch (err) {
@@ -190,7 +190,7 @@ export default function EPGGridPage() {
           {/* Channel Rows */}
           {channels.length > 0 ? (
             channels.map((channel) => {
-              const epgPrograms = epgData[channel.id] || [];
+              const epgPrograms = epgData[channel.tvgId || ''] || [];
               return (
                 <div
                   key={channel.id}

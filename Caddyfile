@@ -19,5 +19,13 @@
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Real-IP {remote_host}
 		}
+
+		# Security headers applied at the proxy layer for all responses
+		header_down Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		header_down X-Content-Type-Options "nosniff"
+		header_down X-Frame-Options "DENY"
+		header_down Referrer-Policy "strict-origin-when-cross-origin"
+		header_down Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+		header_down Cache-Control "no-store, no-cache, must-revalidate"
 	}
 }

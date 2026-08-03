@@ -48,7 +48,7 @@ export async function ensureSeriesSchedules(): Promise<number> {
     // Find episodes that start in the future (with 5 min buffer)
     const futureEpisodes = await db.epgProgram.findMany({
       where: {
-        channelId: series.showId,
+        channelId: series.channelId,
         start: { gt: now },
       },
       orderBy: { start: 'asc' },

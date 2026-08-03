@@ -304,6 +304,7 @@ model SeriesRecording {
   id          String   @id @default(cuid())
   userId      String
   showId      String
+  channelId   String
   show        Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
   status      String   @default("active")
   maxEpisodes Int      @default(0)

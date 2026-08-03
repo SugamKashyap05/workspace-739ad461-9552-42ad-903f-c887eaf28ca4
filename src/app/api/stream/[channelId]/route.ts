@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { validateStreamUrl } from '@/lib/validate-url';
 
 const STREAM_CACHE_TTL = 60_000; // 60 seconds
+const STREAM_CACHE_MAX_SIZE = 256;
 
 type SourceName = 'iptv-org' | 'free-tv' | 'legal-plus';
 
@@ -37,33 +39,6 @@ function getSourceHeaders(source: SourceName): Record<string, string> {
   return headers;
 }
 
-function isPrivateIpAddress(host: string): boolean {
-  // Reject loopback, link-local, and private RFC1918 ranges
-  const privateRanges = [
-    /^127\./,
-    /^10\./,
-    /^172\.(1[6-9]|2\d|3[01])\./,
-    /^192\.168\./,
-    /^169\.254\./, // link-local
-    /^0\./, // current network (class A)
-  ];
-  return privateRanges.some((re) => re.test(host));
-}
-
-function isValidStreamUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    // Block SSRF — reject private/internal IP addresses
-    if (isPrivateIpAddress(parsed.hostname)) return false;
-    // Block localhost variants
-    if (parsed.hostname === 'localhost' || parsed.hostname === 'metadata.google.internal') return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function fetchManifest(url: string, source: SourceName): Promise<{ content: Buffer; contentType: string }> {
   const cacheKey = `${source}:${url}`;
   const cached = streamCache.get(cacheKey);
@@ -92,11 +67,20 @@ async function fetchManifest(url: string, source: SourceName): Promise<{ content
   streamCache.set(cacheKey, entry);
 
   // Prune old entries periodically (lazy cleanup)
-  if (streamCache.size > 500) {
+  if (streamCache.size > STREAM_CACHE_MAX_SIZE) {
     const now = Date.now();
+    // First pass: evict expired entries
     for (const [key, val] of streamCache) {
       if (now - val.fetchedAt > STREAM_CACHE_TTL * 2) {
         streamCache.delete(key);
+      }
+    }
+    // Second pass: if still over limit, evict oldest entries
+    if (streamCache.size > STREAM_CACHE_MAX_SIZE) {
+      const entries = [...streamCache.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt);
+      const toEvict = entries.length - Math.floor(STREAM_CACHE_MAX_SIZE * 0.75);
+      for (let i = 0; i < toEvict; i++) {
+        streamCache.delete(entries[i][0]);
       }
     }
   }
@@ -112,7 +96,7 @@ export async function GET(
   const streamUrl = searchParams.get('url');
   const source = (searchParams.get('source') || 'iptv-org') as SourceName;
 
-  if (!streamUrl || !isValidStreamUrl(streamUrl)) {
+  if (!streamUrl || !validateStreamUrl(streamUrl).valid) {
     return NextResponse.json(
       { error: 'Valid stream URL is required via ?url= parameter' },
       { status: 400 },
@@ -141,14 +125,12 @@ export async function GET(
       headers: {
         'Content-Type': contentType,
         'Cache-Control': 'public, max-age=60',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': '*',
       },
     });
   } catch (error) {
     console.error(`[Stream Proxy] Error fetching stream for channel ${resolvedParams.channelId}:`, error);
     return NextResponse.json(
-      { error: 'Failed to fetch stream manifest', details: error instanceof Error ? error.message : 'Unknown error' },
+      { error: 'Failed to fetch stream manifest' },
       { status: 502 },
     );
   }

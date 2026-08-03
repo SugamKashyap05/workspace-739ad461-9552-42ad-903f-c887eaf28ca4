@@ -27,6 +27,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
+    // Validate programId if provided — must exist in EpgProgram
+    let resolvedProgramId = programId || null;
+    if (programId) {
+      const programExists = await db.epgProgram.findUnique({
+        where: { id: programId },
+        select: { id: true },
+      });
+      if (!programExists) {
+        resolvedProgramId = null;
+      }
+    }
+
     // Apply padding: start 2 mins early, end 5 mins late
     const startDate = new Date(start);
     startDate.setMinutes(startDate.getMinutes() - 2);
@@ -40,6 +52,7 @@ export async function POST(request: Request) {
         data: {
           userId: session.user.id,
           showId,
+          channelId,
           status: 'active',
           maxEpisodes: body.maxEpisodes ?? 0,
           quality: body.quality ?? 'auto',
@@ -86,7 +99,7 @@ export async function POST(request: Request) {
         userId: session.user.id,
         channelId,
         channelUrl,
-        programId,
+        programId: resolvedProgramId,
         title,
         start: startDate,
         end: endDate,

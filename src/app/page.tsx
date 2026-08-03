@@ -659,8 +659,10 @@ export default function IPTVPlayer() {
   };
 
   useEffect(() => {
-    if (selectedChannel) {
-      fetchEpisodes(selectedChannel.id);
+    if (selectedChannel?.tvgId) {
+      fetchEpisodes(selectedChannel.tvgId);
+    } else {
+      setEpisodes([]);
     }
   }, [selectedChannel]);
 

@@ -14,7 +14,12 @@ import { Separator } from '@/components/ui/separator';
 export function LoginForm() {
     const searchParams = useSearchParams();
     const router = useRouter();
-    const callbackUrl = searchParams.get('callbackUrl') || '/';
+    const rawCallback = searchParams.get('callbackUrl') || '/';
+
+    // Validate callbackUrl is a same-origin relative path to prevent open redirects.
+    const callbackUrl = rawCallback.startsWith('/') && !rawCallback.includes('://')
+        ? rawCallback
+        : '/';
 
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState(''); // Demo password field

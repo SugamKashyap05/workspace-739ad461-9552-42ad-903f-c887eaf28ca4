@@ -75,10 +75,21 @@ export function checkReliabilityRateLimit(
 }
 
 export function getClientIp(req: Request): string {
-  const forwardedFor = req.headers.get('x-forwarded-for');
-  if (forwardedFor) {
-    return forwardedFor.split(',')[0].trim();
+  // Trust x-real-ip as a single-value header set by the reverse proxy (Caddy).
+  // Do NOT trust x-forwarded-for from raw client requests — it can be spoofed.
+  // Caddy unconditionally overwrites X-Real-IP with the actual peer address.
+  const realIp = req.headers.get('x-real-ip');
+  if (realIp) return realIp;
+
+  // Fallback: use the direct remote address
+  // In Node.js/Next.js standalone, request.socket.remoteAddress may be available
+  try {
+    // @ts-expect-error — accessing internal request socket
+    const remoteAddr = req.socket?.remoteAddress;
+    if (remoteAddr) return remoteAddr;
+  } catch {
+    // ignore
   }
 
-  return req.headers.get('x-real-ip') || 'local';
+  return 'local';
 }

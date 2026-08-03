@@ -52,9 +52,16 @@ export async function GET(
     const contentType = getContentType(filePath);
 
     if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      // Extract the first range only (ignore multi-range requests which are unsupported).
+      const match = range.replace(/bytes=/, '').split(',')[0]?.split('-');
+      if (!match || match.length < 2) {
+        return new NextResponse('Invalid Range', { status: 400 });
+      }
+      const start = Math.max(0, parseInt(match[0], 10) || 0);
+      const end = Math.min(fileSize - 1, parseInt(match[1], 10) || fileSize - 1);
+      if (start > end || start >= fileSize) {
+        return new NextResponse('Requested Range Not Satisfiable', { status: 416 });
+      }
       const chunksize = end - start + 1;
       const file = fs.createReadStream(filePath, { start, end });
 
