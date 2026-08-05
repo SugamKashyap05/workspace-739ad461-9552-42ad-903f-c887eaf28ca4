@@ -699,6 +699,7 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
 }
 
 let recorderInterval: ReturnType<typeof setInterval> | null = null;
+let cleanupInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startRecorderWorker(): () => void {
   console.log('[Recorder Worker] Starting...');
@@ -716,6 +717,14 @@ export function startRecorderWorker(): () => void {
     console.error('[Recorder Worker] Error checking schedules:', err);
   });
 
+  // Run cleanup on startup (non-blocking)
+  cleanupOldRecordings().catch((err) => {
+    console.error('[Recorder Worker] Error during cleanup on startup:', err);
+  });
+
+  // Run cleanup every hour
+  cleanupInterval = setInterval(cleanupOldRecordings, 60 * 60 * 1000);
+
   // Fire-and-forget: log the configured max concurrency on startup
   getMaxConcurrentFFmpeg().then((maxConcurrent) => {
     console.log(`[Recorder Worker] Started (max concurrent: ${maxConcurrent})`);
@@ -727,6 +736,10 @@ export function startRecorderWorker(): () => void {
     if (recorderInterval !== null) {
       clearInterval(recorderInterval);
       recorderInterval = null;
+    }
+    if (cleanupInterval !== null) {
+      clearInterval(cleanupInterval);
+      cleanupInterval = null;
     }
     for (const [, proc] of activeProcesses) {
       try {
@@ -746,6 +759,39 @@ export function startRecorderWorker(): () => void {
     activeChannelProcesses.clear();
     console.log('[Recorder Worker] Stopped.');
   };
+}
+
+async function cleanupOldRecordings(): Promise<void> {
+  const config = await getSystemConfig().catch(() => null);
+  const retentionDays = config?.retentionDays ?? parseInt(process.env.RECORDING_RETENTION_DAYS || '14', 10);
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+
+  const oldRecords = await db.recordedMedia.findMany({
+    where: {
+      status: 'completed',
+      completedAt: { lte: cutoff },
+    },
+    select: { id: true, filePath: true, fileSize: true },
+  });
+
+  for (const record of oldRecords) {
+    if (record.filePath && fs.existsSync(record.filePath)) {
+      try {
+        const size = fs.statSync(record.filePath).size;
+        fs.unlinkSync(record.filePath);
+        console.log(`[Recorder Worker] Deleted old recording ${record.id} (${(size / 1024 / 1024).toFixed(1)} MB)`);
+      } catch (err) {
+        console.error(`[Recorder Worker] Failed to delete old recording ${record.id}:`, err);
+      }
+    }
+
+    await db.recordedMedia.update({
+      where: { id: record.id },
+      data: { status: 'expired' },
+    });
+  }
+
+  console.log(`[Recorder Worker] Cleanup: expired ${oldRecords.length} recordings older than ${retentionDays} days.`);
 }
 
 async function getStorageStats(): Promise<{
@@ -777,12 +823,16 @@ async function getStorageStats(): Promise<{
   };
 }
 
-export { activeProcesses, activeRecordingChannelIds, activeChannelProcesses, getStorageStats };
+export { activeProcesses, activeRecordingChannelIds, activeChannelProcesses, getStorageStats, cleanupOldRecordings };
 
 export function stopRecorderWorker() {
   if (recorderInterval !== null) {
     clearInterval(recorderInterval);
     recorderInterval = null;
+  }
+  if (cleanupInterval !== null) {
+    clearInterval(cleanupInterval);
+    cleanupInterval = null;
   }
   for (const [, proc] of activeProcesses) {
     try {

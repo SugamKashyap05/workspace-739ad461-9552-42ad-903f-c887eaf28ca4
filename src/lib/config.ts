@@ -5,6 +5,7 @@ export interface SystemConfig {
     registration_enabled: boolean;
     default_stream_quality: "720p" | "1080p" | "4K";
     maxConcurrentRecordings: number;
+    retentionDays: number;
     [key: string]: any;
 }
 
@@ -13,6 +14,7 @@ export const defaultSystemConfig: SystemConfig = {
     registration_enabled: true,
     default_stream_quality: "1080p",
     maxConcurrentRecordings: 3,
+    retentionDays: 14,
 };
 
 export async function getSystemConfig(): Promise<SystemConfig> {
@@ -30,6 +32,8 @@ export async function getSystemConfig(): Promise<SystemConfig> {
                 config[row.key as keyof SystemConfig] = row.value === "true";
             } else if (row.key === "maxConcurrentRecordings") {
                 config[row.key as keyof SystemConfig] = parseInt(row.value, 10) || 3;
+            } else if (row.key === "retentionDays") {
+                config[row.key as keyof SystemConfig] = parseInt(row.value, 10) || 14;
             } else {
                 // @ts-ignore
                 config[row.key] = row.value;
