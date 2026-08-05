@@ -593,6 +593,13 @@ async function checkSchedules() {
   for (const job of activeJobs) {
     const proc = activeProcesses.get(job.id);
     if (proc) {
+      // Clean up activeChannelProcesses for the process being stopped
+      for (const [channelId, channelProc] of activeChannelProcesses) {
+        if (channelProc === proc) {
+          activeChannelProcesses.delete(channelId);
+          break;
+        }
+      }
       console.log(`[Recorder Worker] Stopping recording for ${job.id} (Scheduled end time reached).`);
       proc.kill('SIGINT');
       activeProcesses.delete(job.id);
@@ -612,10 +619,21 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
 
   console.log(`[Recorder Worker] Cancelling recording for schedule ${scheduleId}`);
 
+  const killedProc = proc;
   try {
-    proc?.kill('SIGTERM');
+    killedProc?.kill('SIGTERM');
   } catch (err) {
     console.error(`[Recorder Worker] Error killing process for ${scheduleId}:`, err);
+  }
+
+  // Clean up activeChannelProcesses for the killed process
+  if (killedProc) {
+    for (const [channelId, channelProc] of activeChannelProcesses) {
+      if (channelProc === killedProc) {
+        activeChannelProcesses.delete(channelId);
+        break;
+      }
+    }
   }
 
   activeProcesses.delete(scheduleId);
