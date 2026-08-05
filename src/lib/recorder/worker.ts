@@ -585,6 +585,13 @@ async function checkSchedules() {
       break;
     }
 
+    // Check if this channel already has a recording in progress
+    const channelProc = activeChannelProcesses.get(schedule.channelId);
+    if (channelProc && channelProc.exitCode === null) {
+      console.log(`[Recorder Worker] Channel ${schedule.channelId} already recording — deferring schedule ${schedule.id}.`);
+      continue;
+    }
+
     if (!activeProcesses.has(schedule.id) && !inFlightSchedules.has(schedule.id)) {
       try {
         await startRecording(schedule);
