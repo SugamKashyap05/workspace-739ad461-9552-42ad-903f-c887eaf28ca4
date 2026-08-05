@@ -129,6 +129,38 @@ async function resolveChannelUrlFallback(channelId: string): Promise<string> {
   return '';
 }
 
+async function probeStream(channelUrl: string, timeoutMs: number = 5000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = spawn('ffmpeg', [
+      '-y',
+      '-timeout', String(timeoutMs * 1000),
+      '-i', channelUrl,
+      '-f', 'null',
+      '-'
+    ]);
+
+    let stderr = '';
+    probe.stderr.on('data', (d) => { stderr += d.toString(); });
+
+    const timer = setTimeout(() => {
+      probe.kill('SIGTERM');
+      resolve(false);
+    }, timeoutMs + 1000);
+
+    probe.on('close', (code) => {
+      clearTimeout(timer);
+      const hasStreamInfo = stderr.includes('Duration:') || stderr.includes('Stream:');
+      const hasNoInputError = !stderr.includes('Invalid data found when processing input');
+      resolve(hasStreamInfo && hasNoInputError);
+    });
+
+    probe.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+}
+
 async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
@@ -174,6 +206,18 @@ async function startRecording(schedule: RecordingSchedule) {
   const urlCheck = validateStreamUrl(channelUrl);
   if (!urlCheck.valid) {
     console.warn(`[Recorder Worker] Schedule ${schedule.id} has blocked channelUrl (${urlCheck.reason}). Marking as failed.`);
+    inFlightSchedules.delete(schedule.id);
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed', updatedAt: new Date() },
+    });
+    return;
+  }
+
+  console.log(`[Recorder Worker] Probing stream for schedule ${schedule.id}...`);
+  const probeResult = await probeStream(channelUrl);
+  if (!probeResult) {
+    console.warn(`[Recorder Worker] Stream probe failed for schedule ${schedule.id} — marking as failed.`);
     inFlightSchedules.delete(schedule.id);
     await db.recordingSchedule.update({
       where: { id: schedule.id },
