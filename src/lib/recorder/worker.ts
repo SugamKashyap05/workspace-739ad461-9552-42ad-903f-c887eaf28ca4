@@ -259,7 +259,7 @@ async function startRecording(schedule: RecordingSchedule) {
         '-i', channelUrl,
         '-c:v', encoder,
         '-preset', 'fast',
-        '-c:a', 'aac',
+        '-c:a', 'copy',
         '-f', 'mp4',
         filePath,
       ];
