@@ -748,7 +748,36 @@ export function startRecorderWorker(): () => void {
   };
 }
 
-export { activeProcesses, activeRecordingChannelIds, activeChannelProcesses };
+async function getStorageStats(): Promise<{
+  totalBytes: bigint;
+  recordingCount: number;
+  completedCount: number;
+  averageSizeBytes: bigint;
+}> {
+  const records = await db.recordedMedia.findMany({
+    where: { status: { in: ['completed', 'recording'] } },
+    select: { fileSize: true },
+  });
+
+  let totalBytes = BigInt(0);
+  let completedCount = 0;
+
+  for (const record of records) {
+    if (record.fileSize && record.fileSize > BigInt(0)) {
+      totalBytes += record.fileSize;
+      completedCount++;
+    }
+  }
+
+  return {
+    totalBytes,
+    recordingCount: records.length,
+    completedCount,
+    averageSizeBytes: completedCount > 0 ? totalBytes / BigInt(completedCount) : BigInt(0),
+  };
+}
+
+export { activeProcesses, activeRecordingChannelIds, activeChannelProcesses, getStorageStats };
 
 export function stopRecorderWorker() {
   if (recorderInterval !== null) {
