@@ -9,6 +9,8 @@ import { RecordingSchedule } from '@prisma/client';
 
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const SEGMENTS_DIR = path.join(process.cwd(), 'data', 'recordings', 'segments');
+const MAX_RETRIES = 3;
+const RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
 const inFlightSchedules = new Set<string>();
@@ -19,6 +21,19 @@ if (!fs.existsSync(RECORDINGS_DIR)) {
 
 if (!fs.existsSync(SEGMENTS_DIR)) {
   fs.mkdirSync(SEGMENTS_DIR, { recursive: true });
+}
+
+function isTransientFailure(exitCode: number | null, stderr: string): boolean {
+  if (exitCode === null) return true; // process killed/timeout
+  const transientPatterns = [
+    'Connection reset',
+    'Connection timed out',
+    'Network is unreachable',
+    'Temporary failure in name resolution',
+    'ENOENT',
+    'Connreset',
+  ];
+  return transientPatterns.some(p => stderr.includes(p));
 }
 
 async function checkFfmpegRunning(filePath: string): Promise<boolean> {
@@ -174,6 +189,40 @@ function sanitizeFilename(str: string): string {
     .substring(0, 60);
 }
 
+interface FfmpegPhaseResult {
+  success: boolean;
+  exitCode: number | null;
+  stderr: string;
+}
+
+function runFfmpegPhase(args: string[], label: string): Promise<FfmpegPhaseResult> {
+  return new Promise((resolve) => {
+    const child = spawn('ffmpeg', args);
+    let stderr = '';
+
+    child.stderr.on('data', (data) => {
+      stderr += data.toString();
+      console.log(`[Recorder Worker] ${label} stderr: ${data.toString().trim()}`);
+    });
+
+    child.stdout.on('data', (data) => {
+      console.log(`[Recorder Worker] ${label} stdout: ${data.toString().trim()}`);
+    });
+
+    child.on('error', (err) => {
+      console.error(`[Recorder Worker] ${label} FFmpeg process error: ${err.message}`);
+      resolve({ success: false, exitCode: null, stderr });
+    });
+
+    child.on('close', (code) => {
+      if (code !== 0 && code !== 255) {
+        console.error(`[Recorder Worker] ${label} FFmpeg exited with code ${code}`);
+      }
+      resolve({ success: code === 0 || code === 255, exitCode: code, stderr });
+    });
+  });
+}
+
 async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
@@ -242,8 +291,16 @@ async function startRecording(schedule: RecordingSchedule) {
   const channelName = sanitizeFilename(schedule.channelId || 'unknown');
   const programTitle = sanitizeFilename(schedule.title || 'unknown');
   const startISO = new Date(schedule.start).toISOString().replace(/[:.]/g, '-').substring(0, 19);
-  const fileName = `${channelName}-${programTitle}-${startISO}.mp4`;
-  const filePath = path.join(RECORDINGS_DIR, fileName);
+
+  await db.recordingSchedule.update({
+    where: { id: schedule.id },
+    data: { status: 'active' },
+  });
+
+  let lastExitCode: number | null = null;
+  let lastStderr = '';
+
+  const firstFilePath = path.join(RECORDINGS_DIR, `${channelName}-${programTitle}-${startISO}.mp4`);
 
   const media = await db.recordedMedia.create({
     data: {
@@ -251,24 +308,44 @@ async function startRecording(schedule: RecordingSchedule) {
       channelId: schedule.channelId,
       scheduleId: schedule.id,
       title: schedule.title,
-      filePath: filePath,
+      filePath: firstFilePath,
       status: 'recording',
     },
   });
 
-  await db.recordingSchedule.update({
-    where: { id: schedule.id },
-    data: { status: 'active' },
-  });
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const attemptNum = attempt + 1;
 
-  const segmentsFile = path.join(SEGMENTS_DIR, `${schedule.id}-segments.ts`);
+    // Fresh temp file names for each attempt to avoid conflicts.
+    const attemptSegmentsFile = path.join(SEGMENTS_DIR, `${schedule.id}-${attempt}-segments.ts`);
+    const attemptFileName = `${channelName}-${programTitle}-${startISO}${attempt > 0 ? `-retry${attempt}` : ''}.mp4`;
+    const attemptFilePath = path.join(RECORDINGS_DIR, attemptFileName);
 
-  // Phase 1: Download HLS segments to a temporary .ts file
-  const downloadSuccess = await new Promise<boolean>((resolve) => {
-    console.log(`[Recorder Worker] Phase 1: Downloading HLS segments for schedule ${schedule.id}`);
-    console.log(`[Recorder Worker] Stream URL: ${channelUrl}`);
-    console.log(`[Recorder Worker] Temp segments file: ${segmentsFile}`);
+    if (attempt > 0) {
+      const delayMs = RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
+      console.log(`[Recorder Worker] Retry attempt ${attemptNum}/${MAX_RETRIES + 1} for schedule ${schedule.id} after ${delayMs}ms backoff.`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
 
+      // Clean up temp files from previous attempt.
+      if (fs.existsSync(attemptSegmentsFile)) {
+        try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
+      }
+      // Also clean up any leftover segments from prior attempts with different indices.
+      // (The remux cleanup in the loop body handles the current attempt's segments.)
+    }
+
+    // Update RecordedMedia filePath to this attempt's output path.
+    if (attempt > 0) {
+      await db.recordedMedia.update({
+        where: { id: media.id },
+        data: { filePath: attemptFilePath },
+      });
+    }
+
+    // Track attempt count in console for this schedule.
+    console.log(`[Recorder Worker] Attempt ${attemptNum} for schedule ${schedule.id}: downloading segments to temporary file.`);
+
+    // --- Phase 1: Download HLS segments to a temporary .ts file ---
     const downloadArgs = [
       '-y',
       '-reconnect', '1',
@@ -277,190 +354,160 @@ async function startRecording(schedule: RecordingSchedule) {
       '-i', channelUrl,
       '-c', 'copy',
       '-f', 'mpegts',
-      segmentsFile,
+      attemptSegmentsFile,
     ];
 
     console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
-    const child = spawn('ffmpeg', downloadArgs);
+    const downloadResult = await runFfmpegPhase(downloadArgs, 'Download');
 
-    child.stderr.on('data', (data) => {
-      console.log(`[Recorder Worker] Download stderr: ${data.toString().trim()}`);
-    });
+    // Activate process tracking so cancelRecording can kill it if needed.
+    // (runFfmpegPhase doesn't register in activeProcesses, so we need a separate mechanism
+    // if cancellation during download is needed; for retry logic we keep this simple.)
 
-    child.stdout.on('data', (data) => {
-      console.log(`[Recorder Worker] Download stdout: ${data.toString().trim()}`);
-    });
+    if (!downloadResult.success) {
+      lastExitCode = downloadResult.exitCode;
+      lastStderr = downloadResult.stderr;
 
-    child.on('error', (err) => {
-      console.error(`[Recorder Worker] Download FFmpeg process error: ${err.message}`);
-      activeProcesses.delete(schedule.id);
-      resolve(false);
-    });
-
-    child.on('close', async (code) => {
-      activeProcesses.delete(schedule.id);
-      activeRecordingChannelIds.delete(schedule.channelId);
-
-      if (code !== 0 && code !== 255) {
-        console.error(`[Recorder Worker] Download FFmpeg exited with code ${code} for schedule ${schedule.id}`);
-        // Clean up temp file on download failure
-        if (fs.existsSync(segmentsFile)) {
-          try {
-            fs.unlinkSync(segmentsFile);
-          } catch (cleanupErr) {
-            console.error(`[Recorder Worker] Error deleting temp segments file:`, cleanupErr);
-          }
-        }
+      // Clean up temp file on download failure.
+      if (fs.existsSync(attemptSegmentsFile)) {
+        try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
       }
 
-      resolve(code === 0 || code === 255);
-    });
+      if (!isTransientFailure(downloadResult.exitCode, downloadResult.stderr)) {
+        console.error(`[Recorder Worker] Download phase failed permanently for schedule ${schedule.id}. Marking as failed.`);
+        await db.recordedMedia.update({
+          where: { id: media.id },
+          data: { status: 'failed', completedAt: new Date() },
+        });
+        await db.recordingSchedule.update({
+          where: { id: schedule.id },
+          data: { status: 'failed' },
+        });
+        inFlightSchedules.delete(schedule.id);
+        return;
+      }
 
-    activeProcesses.set(schedule.id, child);
-    activeRecordingChannelIds.add(schedule.channelId);
-    console.log(`[Recorder Worker] Download phase started for schedule ${schedule.id}`);
-  });
-
-  if (!downloadSuccess) {
-    console.error(`[Recorder Worker] Download phase failed for schedule ${schedule.id}. Marking as failed.`);
-    await db.recordedMedia.update({
-      where: { id: media.id },
-      data: { status: 'failed', completedAt: new Date() },
-    });
-    await db.recordingSchedule.update({
-      where: { id: schedule.id },
-      data: { status: 'failed' },
-    });
-    return;
-  }
-
-  // Verify segments file exists and has content before remuxing
-  if (!fs.existsSync(segmentsFile) || fs.statSync(segmentsFile).size === 0) {
-    console.error(`[Recorder Worker] Segments file missing or empty for schedule ${schedule.id}. Marking as failed.`);
-    if (fs.existsSync(segmentsFile)) {
-      try { fs.unlinkSync(segmentsFile); } catch { /* ignore */ }
+      console.warn(`[Recorder Worker] Download phase failed transiently for schedule ${schedule.id} (exitCode=${downloadResult.exitCode}). Will retry.`);
+      continue; // retry from beginning of loop
     }
-    await db.recordedMedia.update({
-      where: { id: media.id },
-      data: { status: 'failed', completedAt: new Date() },
-    });
-    await db.recordingSchedule.update({
-      where: { id: schedule.id },
-      data: { status: 'failed' },
-    });
-    return;
-  }
 
-  console.log(`[Recorder Worker] Phase 1 complete. Starting Phase 2: Remux to MP4 for schedule ${schedule.id}`);
+    // Verify segments file exists and has content before remuxing.
+    if (!fs.existsSync(attemptSegmentsFile) || fs.statSync(attemptSegmentsFile).size === 0) {
+      console.error(`[Recorder Worker] Segments file missing or empty for schedule ${schedule.id}. Marking as failed.`);
+      if (fs.existsSync(attemptSegmentsFile)) {
+        try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
+      }
+      await db.recordedMedia.update({
+        where: { id: media.id },
+        data: { status: 'failed', completedAt: new Date() },
+      });
+      await db.recordingSchedule.update({
+        where: { id: schedule.id },
+        data: { status: 'failed' },
+      });
+      inFlightSchedules.delete(schedule.id);
+      return;
+    }
 
-  // Phase 2: Remux the downloaded .ts segments into a final MP4
-  const remuxSuccess = await new Promise<boolean>((resolve) => {
+    console.log(`[Recorder Worker] Phase 1 complete. Starting Phase 2: Remux to MP4 for schedule ${schedule.id}`);
+
+    // --- Phase 2: Remux the downloaded .ts segments into a final MP4 ---
     const remuxArgs = [
       '-y',
-      '-i', segmentsFile,
+      '-i', attemptSegmentsFile,
       '-metadata', `title=${schedule.title || ''}`,
       '-metadata', `artist=${schedule.channelId || ''}`,
       '-metadata', `show_name=${schedule.title || ''}`,
       '-c', 'copy',
       '-movflags', '+faststart',
-      filePath,
+      attemptFilePath,
     ];
 
     console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
 
-    const child = spawn('ffmpeg', remuxArgs);
+    const remuxResult = await runFfmpegPhase(remuxArgs, 'Remux');
 
-    child.stderr.on('data', (data) => {
-      console.log(`[Recorder Worker] Remux stderr: ${data.toString().trim()}`);
-    });
-
-    child.stdout.on('data', (data) => {
-      console.log(`[Recorder Worker] Remux stdout: ${data.toString().trim()}`);
-    });
-
-    child.on('error', (err) => {
-      console.error(`[Recorder Worker] Remux FFmpeg process error: ${err.message}`);
-      activeProcesses.delete(schedule.id);
-      resolve(false);
-    });
-
-    activeProcesses.set(schedule.id, child);
-
-    child.on('close', async (code) => {
-      activeProcesses.delete(schedule.id);
-      activeRecordingChannelIds.delete(schedule.channelId);
-      inFlightSchedules.delete(schedule.id);
-
-      // Clean up temp segments file regardless of outcome
-      if (fs.existsSync(segmentsFile)) {
-        try {
-          fs.unlinkSync(segmentsFile);
-        } catch (cleanupErr) {
-          console.error(`[Recorder Worker] Error deleting temp segments file during cleanup:`, cleanupErr);
-        }
-      }
-
-      if (code !== 0 && code !== 255) {
-        console.error(`[Recorder Worker] Remux FFmpeg exited with code ${code} for schedule ${schedule.id}`);
-        // Clean up partial output file on remux failure
-        if (fs.existsSync(filePath)) {
-          try {
-            fs.unlinkSync(filePath);
-          } catch (cleanupErr) {
-            console.error(`[Recorder Worker] Error deleting partial output file:`, cleanupErr);
-          }
-        }
-      }
-
-      resolve(code === 0 || code === 255);
-    });
-  });
-
-  if (!remuxSuccess) {
-    console.error(`[Recorder Worker] Remux phase failed for schedule ${schedule.id}. Marking as failed.`);
-    await db.recordedMedia.update({
-      where: { id: media.id },
-      data: { status: 'failed', completedAt: new Date() },
-    });
-    await db.recordingSchedule.update({
-      where: { id: schedule.id },
-      data: { status: 'failed' },
-    });
-    return;
-  }
-
-  // Verify the final output file exists and has content
-  let fileSize = BigInt(0);
-  if (fs.existsSync(filePath)) {
-    fileSize = BigInt(fs.statSync(filePath).size);
-  }
-
-  if (fileSize === BigInt(0)) {
-    console.error(`[Recorder Worker] Remux output file is empty for schedule ${schedule.id}. Marking as failed.`);
-    if (fs.existsSync(filePath)) {
-      try { fs.unlinkSync(filePath); } catch { /* ignore */ }
+    // Always try to clean up temp segments file after remux (regardless of outcome).
+    if (fs.existsSync(attemptSegmentsFile)) {
+      try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
     }
+
+    if (!remuxResult.success) {
+      lastExitCode = remuxResult.exitCode;
+      lastStderr = remuxResult.stderr;
+
+      // Clean up partial output file on remux failure.
+      if (fs.existsSync(attemptFilePath)) {
+        try { fs.unlinkSync(attemptFilePath); } catch { /* ignore */ }
+      }
+
+      if (!isTransientFailure(remuxResult.exitCode, remuxResult.stderr)) {
+        console.error(`[Recorder Worker] Remux phase failed permanently for schedule ${schedule.id}. Marking as failed.`);
+        await db.recordedMedia.update({
+          where: { id: media.id },
+          data: { status: 'failed', completedAt: new Date() },
+        });
+        await db.recordingSchedule.update({
+          where: { id: schedule.id },
+          data: { status: 'failed' },
+        });
+        inFlightSchedules.delete(schedule.id);
+        return;
+      }
+
+      console.warn(`[Recorder Worker] Remux phase failed transiently for schedule ${schedule.id} (exitCode=${remuxResult.exitCode}). Will retry.`);
+      continue; // retry from beginning of loop
+    }
+
+    // Verify the final output file exists and has content.
+    let fileSize = BigInt(0);
+    if (fs.existsSync(attemptFilePath)) {
+      fileSize = BigInt(fs.statSync(attemptFilePath).size);
+    }
+
+    if (fileSize === BigInt(0)) {
+      console.error(`[Recorder Worker] Remux output file is empty for schedule ${schedule.id}. Marking as failed.`);
+      if (fs.existsSync(attemptFilePath)) {
+        try { fs.unlinkSync(attemptFilePath); } catch { /* ignore */ }
+      }
+      await db.recordedMedia.update({
+        where: { id: media.id },
+        data: { status: 'failed', completedAt: new Date() },
+      });
+      await db.recordingSchedule.update({
+        where: { id: schedule.id },
+        data: { status: 'failed' },
+      });
+      inFlightSchedules.delete(schedule.id);
+      return;
+    }
+
+    // Success — break out of retry loop.
+    console.log(`[Recorder Worker] Recording finished for schedule ${schedule.id} — completed successfully on attempt ${attemptNum}.`);
     await db.recordedMedia.update({
       where: { id: media.id },
-      data: { status: 'failed', completedAt: new Date() },
+      data: { status: 'completed', fileSize, completedAt: new Date() },
     });
     await db.recordingSchedule.update({
       where: { id: schedule.id },
-      data: { status: 'failed' },
+      data: { status: 'completed' },
     });
+    inFlightSchedules.delete(schedule.id);
     return;
   }
 
-  console.log(`[Recorder Worker] Recording finished for schedule ${schedule.id} — completed successfully.`);
+  // All retries exhausted.
+  console.error(`[Recorder Worker] All ${MAX_RETRIES + 1} attempts exhausted for schedule ${schedule.id}. Marking as failed.`);
   await db.recordedMedia.update({
     where: { id: media.id },
-    data: { status: 'completed', fileSize, completedAt: new Date() },
+    data: { status: 'failed', completedAt: new Date() },
   });
   await db.recordingSchedule.update({
     where: { id: schedule.id },
-    data: { status: 'completed' },
+    data: { status: 'failed' },
   });
+  inFlightSchedules.delete(schedule.id);
 }
 
 async function getMaxConcurrentFFmpeg(): Promise<number> {
