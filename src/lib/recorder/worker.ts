@@ -161,6 +161,14 @@ async function probeStream(channelUrl: string, timeoutMs: number = 5000): Promis
   });
 }
 
+function sanitizeFilename(str: string): string {
+  return str
+    .replace(/[^a-zA-Z0-9_\- .]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .substring(0, 60);
+}
+
 async function startRecording(schedule: RecordingSchedule) {
   console.log(`[Recorder Worker] Starting recording for schedule ${schedule.id} (${schedule.title})`);
 
@@ -226,7 +234,10 @@ async function startRecording(schedule: RecordingSchedule) {
     return;
   }
 
-  const fileName = `${schedule.id}-${Date.now()}.mp4`;
+  const channelName = sanitizeFilename(schedule.channelId || 'unknown');
+  const programTitle = sanitizeFilename(schedule.title || 'unknown');
+  const startISO = new Date(schedule.start).toISOString().replace(/[:.]/g, '-').substring(0, 19);
+  const fileName = `${channelName}-${programTitle}-${startISO}.mp4`;
   const filePath = path.join(RECORDINGS_DIR, fileName);
 
   const media = await db.recordedMedia.create({
