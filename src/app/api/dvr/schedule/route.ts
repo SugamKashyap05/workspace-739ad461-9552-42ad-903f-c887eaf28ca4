@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { createSeriesSchedules } from '@/lib/recording-service';
 
 export async function POST(request: Request) {
   try {
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
       showId,
     } = body;
 
-    if (!channelId || !channelUrl || !title || !start || !end) {
+    if (!channelId || !channelUrl || !title || (!start && !recordSeries) || (!end && !recordSeries)) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
@@ -47,50 +48,20 @@ export async function POST(request: Request) {
     endDate.setMinutes(endDate.getMinutes() + 5);
 
     if (recordSeries && showId) {
-      // Create a SeriesRecording record
-      const seriesRecording = await db.seriesRecording.create({
-        data: {
-          userId: session.user.id,
-          showId,
-          channelId,
-          status: 'active',
-          maxEpisodes: body.maxEpisodes ?? 0,
-          quality: body.quality ?? 'auto',
-        },
-      });
-
-      // Create individual RecordingSchedule records for future episodes
-      const now = new Date();
-      const futureEpisodes = await db.epgProgram.findMany({
-        where: {
-          channelId,
-          start: { gte: now },
-        },
-        orderBy: { start: 'asc' },
-      });
-
-      const schedules = await Promise.all(
-        futureEpisodes.map((ep) =>
-          db.recordingSchedule.create({
-            data: {
-              userId: session.user.id,
-              channelId,
-              channelUrl,
-              programId: ep.id,
-              title: ep.title,
-              start: new Date(ep.start.getTime() - 2 * 60 * 1000),
-              end: new Date(ep.end.getTime() + 5 * 60 * 1000),
-              concurrencyPolicy: concurrencyPolicy || 'prioritize_recording',
-            },
-          })
-        )
+      const { seriesRecording, schedules } = await createSeriesSchedules(
+        session.user.id,
+        channelId,
+        channelUrl,
+        showId,
+        body.maxEpisodes ?? 0,
+        concurrencyPolicy || 'prioritize_recording',
       );
 
       return NextResponse.json({
         success: true,
         seriesRecording,
         schedules,
-        message: `Series recording set up for ${futureEpisodes.length} upcoming episodes.`,
+        message: `Series recording set up for ${schedules.length} upcoming episodes.`,
       });
     }
 

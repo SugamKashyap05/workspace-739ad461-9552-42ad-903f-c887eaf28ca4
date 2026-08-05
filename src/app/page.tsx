@@ -35,7 +35,7 @@ import { EPGProgram } from '@/types/iptv';
 import { VideoPlayer } from '@/app/player';
 import { ChannelList } from '@/app/player';
 import { RecordingControl } from '@/app/player';
-import { useRecordingControl } from '@/app/player';
+import { useRecordingStore } from '@/stores/recording-store';
 import HelpModal from '@/app/player/help-modal';
 import type { TabValue, QualityValue, SelectorSourceValue, ExtendedChannel, StreamAttempt } from '@/app/player/types';
 
@@ -101,8 +101,6 @@ export default function IPTVPlayer() {
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
   const [activeStreamAttempt, setActiveStreamAttempt] = useState<StreamAttempt | null>(null);
-
-  const { handleRecordChannel } = useRecordingControl();
 
   const { toast } = useToast();
   const { data: session, status } = useSession();
@@ -801,6 +799,43 @@ export default function IPTVPlayer() {
       channelCountry: selectedChannel.country,
       channelSource: activeStreamAttempt.source,
     });
+  };
+
+  const handleRecordChannel = async (channelId: string, channelName: string, channelUrl: string) => {
+    if (status !== 'authenticated') {
+      toast({ title: 'Authentication Required', description: 'Please sign in to record streams.', variant: 'destructive' });
+      return;
+    }
+
+    try {
+      const now = new Date();
+      const end = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+
+      const res = await fetch('/api/dvr/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelId,
+          channelUrl,
+          title: `${channelName} (Live Recording)`,
+          start: now.toISOString(),
+          end: end.toISOString(),
+          concurrencyPolicy: 'prioritize_recording',
+        }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data.schedule) {
+        useRecordingStore.getState().setRecording(true, data.schedule.id);
+        toast({ title: 'Recording Scheduled', description: `Scheduled ${channelName} for 2 hours. It will begin shortly.` });
+      } else {
+        toast({ title: 'Error', description: data.error || 'Failed to schedule recording.', variant: 'destructive' });
+      }
+    } catch (e) {
+      console.error(e);
+      toast({ title: 'Error', description: 'Failed to schedule recording.', variant: 'destructive' });
+    }
   };
 
   const submitFeedback = async () => {

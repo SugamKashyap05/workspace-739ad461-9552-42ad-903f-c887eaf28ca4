@@ -1,16 +1,19 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { useSession } from 'next-auth/react';
+import { useRecordingStore } from '@/stores/recording-store';
 import { Circle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 
 export function useRecordingControl() {
   const { toast } = useToast();
   const { status } = useSession();
-  const [isRecording, setIsRecording] = useState(false);
-  const [scheduleId, setScheduleId] = useState<string | null>(null);
+  const isRecording = useRecordingStore((state) => state.isRecording);
+  const scheduleId = useRecordingStore((state) => state.scheduleId);
+  const recordingChannelIds = useRecordingStore((state) => state.recordingChannelIds);
+  const setRecording = useRecordingStore((state) => state.setRecording);
 
   const handleRecordChannel = useCallback(async (channelId: string, channelName: string, channelUrl: string) => {
     if (status !== 'authenticated') {
@@ -38,8 +41,7 @@ export function useRecordingControl() {
       const data = await res.json();
 
       if (res.ok && data.schedule) {
-        setIsRecording(true);
-        setScheduleId(data.schedule.id);
+        setRecording(true, data.schedule.id);
         toast({ title: 'Recording Scheduled', description: `Scheduled ${channelName} for 2 hours. It will begin shortly.` });
       } else {
         toast({ title: 'Error', description: data.error || 'Failed to schedule recording.', variant: 'destructive' });
@@ -48,7 +50,7 @@ export function useRecordingControl() {
       console.error(e);
       toast({ title: 'Error', description: 'Failed to schedule recording.', variant: 'destructive' });
     }
-  }, [status, toast]);
+  }, [status, toast, setRecording]);
 
   const handleStopRecording = useCallback(async (scheduleIdToCancel?: string) => {
     const id = scheduleIdToCancel || scheduleId;
@@ -65,8 +67,7 @@ export function useRecordingControl() {
       const data = await res.json();
 
       if (res.ok) {
-        setIsRecording(false);
-        setScheduleId(null);
+        setRecording(false);
         toast({ title: 'Recording Stopped', description: 'The recording schedule has been cancelled.' });
       } else {
         toast({ title: 'Error', description: data.error || 'Failed to stop recording.', variant: 'destructive' });
@@ -75,13 +76,13 @@ export function useRecordingControl() {
       console.error(e);
       toast({ title: 'Error', description: 'Failed to stop recording.', variant: 'destructive' });
     }
-  }, [scheduleId, toast]);
+  }, [scheduleId, toast, setRecording]);
 
   return { handleRecordChannel, handleStopRecording, isRecording, scheduleId };
 }
 
 function RecordingControl() {
-  const { isRecording } = useRecordingControl();
+  const isRecording = useRecordingStore((state) => state.isRecording);
 
   if (isRecording) {
     return (

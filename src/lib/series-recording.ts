@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { createSeriesSchedules } from '@/lib/recording-service';
 
 /**
  * Resolves the channel URL for a given channelId by:
@@ -36,52 +37,25 @@ async function resolveChannelUrl(channelId: string): Promise<string> {
  * Called periodically by the recorder worker.
  */
 export async function ensureSeriesSchedules(): Promise<number> {
-  const now = new Date();
   const activeSeries = await db.seriesRecording.findMany({
     where: { status: 'active' },
-    include: { show: { include: { episodes: true } } },
   });
 
   let createdCount = 0;
 
   for (const series of activeSeries) {
-    // Find episodes that start in the future (with 5 min buffer)
-    const futureEpisodes = await db.epgProgram.findMany({
-      where: {
-        channelId: series.channelId,
-        start: { gt: now },
-      },
-      orderBy: { start: 'asc' },
-      take: series.maxEpisodes > 0 ? series.maxEpisodes : undefined,
-    });
+    const channelUrl = await resolveChannelUrl(series.channelId);
 
-    for (const episode of futureEpisodes) {
-      // Check if a schedule already exists for this episode
-      const existing = await db.recordingSchedule.findFirst({
-        where: {
-          userId: series.userId,
-          programId: episode.id,
-        },
-      });
+    const { schedules } = await createSeriesSchedules(
+      series.userId,
+      series.channelId,
+      channelUrl,
+      series.showId,
+      series.maxEpisodes,
+      'prioritize_recording',
+    );
 
-      if (!existing) {
-        const channelUrl = await resolveChannelUrl(episode.channelId);
-
-        await db.recordingSchedule.create({
-          data: {
-            userId: series.userId,
-            channelId: episode.channelId,
-            channelUrl,
-            programId: episode.id,
-            title: episode.title,
-            start: new Date(episode.start.getTime() - 2 * 60 * 1000),
-            end: new Date(episode.end.getTime() + 5 * 60 * 1000),
-            concurrencyPolicy: 'prioritize_recording',
-          },
-        });
-        createdCount++;
-      }
-    }
+    createdCount += schedules.length;
   }
 
   return createdCount;

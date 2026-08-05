@@ -25,6 +25,7 @@ import {
   Circle,
 } from 'lucide-react';
 import { useRecordingControl } from './recording-control';
+import { useRecordingStore } from '@/stores/recording-store';
 import type { ExtendedChannel, StreamAttempt, QualityValue, SubtitleTrack } from './types';
 import { EPGProgram } from '@/types/iptv';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
@@ -155,7 +156,8 @@ function VideoPlayer({
   const [clipTitleOpen, setClipTitleOpen] = useState(false);
 
   // Recording control
-  const { handleRecordChannel, handleStopRecording, isRecording } = useRecordingControl();
+  const { handleRecordChannel, handleStopRecording } = useRecordingControl();
+  const isRecording = useRecordingStore((state) => state.isRecording);
 
   // Sync video visibility with background audio mode
   useEffect(() => {

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useRecordingStore } from '@/stores/recording-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -131,33 +132,9 @@ function ChannelList({
   onToggleReminder,
 }: ChannelListProps) {
   const { toast } = useToast();
-  const [recordingChannelIds, setRecordingChannelIds] = useState<Set<string>>(new Set());
+  const recordingChannelIds = useRecordingStore((state) => state.recordingChannelIds);
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchRecordingStatus = async () => {
-      try {
-        const res = await fetch('/api/dvr/recording-status');
-        if (res.ok) {
-          const data = await res.json();
-          if (mounted) {
-            setRecordingChannelIds(new Set(data.recordingChannelIds || []));
-          }
-        }
-      } catch (e) {
-        // Silently ignore fetch errors for recording status
-      }
-    };
-
-    fetchRecordingStatus();
-    const interval = setInterval(fetchRecordingStatus, 5000);
-    return () => {
-      mounted = false;
-      clearInterval(interval);
-    };
-  }, []);
-
-  const isRecording = (channelId: string) => recordingChannelIds.has(channelId);
+  const isRecording = (channelId: string) => recordingChannelIds.includes(channelId);
 
   return (
     <div className="lg:col-span-1">
@@ -710,7 +687,7 @@ function ChannelList({
                             body: JSON.stringify({
                               channelId: selectedChannel.id,
                               channelUrl: selectedChannel.url,
-                              title: selectedChannel.name,
+                              title: episodes[0]?.show?.name || 'Series Recording: ' + selectedChannel.name,
                               start: new Date().toISOString(),
                               end: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
                               recordSeries: true,
@@ -743,7 +720,7 @@ function ChannelList({
                         <div className="flex items-center justify-between mt-2">
                           <div className="text-xs opacity-75">
                             {new Date(episode.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} -
-                            {new Date(episode.stop || episode.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {new Date(episode.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </div>
                           <Button
                             size="sm"
@@ -761,7 +738,7 @@ function ChannelList({
                                     programId: episode.id,
                                     title: episode.title,
                                     start: episode.start,
-                                    end: episode.stop || episode.end,
+                                    end: episode.end,
                                     concurrencyPolicy: 'prioritize_recording',
                                   })
                                 });
