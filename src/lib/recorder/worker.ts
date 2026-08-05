@@ -450,7 +450,7 @@ export function startRecorderWorker(): () => void {
     console.error('[Recorder Worker] Error ensuring series schedules:', err);
   });
 
-  recorderInterval = setInterval(checkSchedules, 60_000);
+  recorderInterval = setInterval(checkSchedules, 10_000);
   checkSchedules().catch((err) => {
     console.error('[Recorder Worker] Error checking schedules:', err);
   });
