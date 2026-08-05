@@ -97,9 +97,12 @@ test.describe('Recording Status Indicator', () => {
     // Wait for the channel list to load
     await page.waitForSelector('[role="tablist"]', { timeout: 10000 });
 
-    // There should be no "Recording" badge visible when no recordings are active
-    const recordingBadges = page.getByText('Recording');
-    const count = await recordingBadges.count();
+    // Wait for the recording status to sync (5s poll interval + buffer)
+    await page.waitForTimeout(6000);
+
+    // Check for the destructive-styled badge specifically (not "No recording" text)
+    const destructiveBadges = page.locator('[class*="destructive"]').filter({ hasText: 'Recording' });
+    const count = await destructiveBadges.count();
     expect(count).toBe(0);
   });
 
@@ -152,17 +155,17 @@ test.describe('Recording Status Indicator', () => {
     // Wait for the channel list to load
     await page.waitForSelector('[role="tablist"]', { timeout: 10000 });
 
-    // Initially no recording indicator
-    let recordingBadges = page.getByText('Recording');
-    let count = await recordingBadges.count();
+    // Initially no recording indicator — check for destructively-styled badge specifically
+    let destructiveBadges = page.locator('[class*="destructive"]').filter({ hasText: 'Recording' });
+    let count = await destructiveBadges.count();
     expect(count).toBe(0);
 
     // Wait for the polling interval to detect the status change (5s interval + buffer)
     await page.waitForTimeout(6000);
 
     // Now the recording indicator should appear
-    recordingBadges = page.getByText('Recording');
-    count = await recordingBadges.count();
+    destructiveBadges = page.locator('[class*="destructive"]').filter({ hasText: 'Recording' });
+    count = await destructiveBadges.count();
     expect(count).toBeGreaterThan(0);
   });
 });

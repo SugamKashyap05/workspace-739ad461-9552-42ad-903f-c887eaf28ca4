@@ -59,17 +59,29 @@ test.describe('RecordingControl', () => {
       });
     });
 
+    // Mock the recording status endpoint to return no active recordings
+    await page.route('**/api/dvr/recording-status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ recordingChannelIds: [] }),
+      });
+    });
+
     await page.goto('/');
 
     // Wait for the channel list to load
     await page.waitForSelector('[role="tablist"]', { timeout: 10000 });
 
-    // The RecordingControl should show the inactive state ("No recording")
-    // or the Record button should be present without "Recording" indicator
-    const recordingBadge = page.getByText('Recording');
-    const badgeCount = await recordingBadge.count();
+    // Wait for the recording status to sync (5s poll interval + buffer)
+    await page.waitForTimeout(6000);
 
-    // There should be no "Recording" badge visible when no schedule is active
+    // Check that the destructively-styled recording badge is NOT present
+    // Use a locator that matches the red badge variant specifically
+    const destructiveBadges = page.locator('[class*="destructive"]').filter({ hasText: 'Recording' });
+    const badgeCount = await destructiveBadges.count();
+
+    // There should be no red "Recording" badge visible when no schedule is active
     expect(badgeCount).toBe(0);
   });
 
