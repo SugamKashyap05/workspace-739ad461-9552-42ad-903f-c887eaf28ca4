@@ -24,13 +24,18 @@ if (!fs.existsSync(SEGMENTS_DIR)) {
 }
 
 function isTransientFailure(exitCode: number | null, stderr: string): boolean {
-  if (exitCode === null) return true; // process killed/timeout
+  // Explicit kill signals are not transient
+  if (exitCode === 130 || exitCode === 143) return false;
+  if (exitCode === null) return true; // process killed/timeout without explicit signal
   const transientPatterns = [
     'Connection reset',
     'Connection timed out',
     'Network is unreachable',
     'Temporary failure in name resolution',
     'ENOENT',
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'ECONNREFUSED',
     'Connreset',
   ];
   return transientPatterns.some(p => stderr.includes(p));
@@ -195,10 +200,15 @@ interface FfmpegPhaseResult {
   stderr: string;
 }
 
-function runFfmpegPhase(args: string[], label: string): Promise<FfmpegPhaseResult> {
+function runFfmpegPhase(scheduleId: string, args: string[], label: string): Promise<FfmpegPhaseResult> {
   return new Promise((resolve) => {
     const child = spawn('ffmpeg', args);
     let stderr = '';
+
+    // Register in activeProcesses once spawn succeeds and process is running.
+    if (child.exitCode === null) {
+      activeProcesses.set(scheduleId, child);
+    }
 
     child.stderr.on('data', (data) => {
       stderr += data.toString();
@@ -211,10 +221,12 @@ function runFfmpegPhase(args: string[], label: string): Promise<FfmpegPhaseResul
 
     child.on('error', (err) => {
       console.error(`[Recorder Worker] ${label} FFmpeg process error: ${err.message}`);
+      activeProcesses.delete(scheduleId);
       resolve({ success: false, exitCode: null, stderr });
     });
 
     child.on('close', (code) => {
+      activeProcesses.delete(scheduleId);
       if (code !== 0 && code !== 255) {
         console.error(`[Recorder Worker] ${label} FFmpeg exited with code ${code}`);
       }
@@ -326,7 +338,7 @@ async function startRecording(schedule: RecordingSchedule) {
       console.log(`[Recorder Worker] Retry attempt ${attemptNum}/${MAX_RETRIES + 1} for schedule ${schedule.id} after ${delayMs}ms backoff.`);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
 
-      // Clean up temp files from previous attempt.
+      // Clean up leftover segments file from a prior failed run of this attempt.
       if (fs.existsSync(attemptSegmentsFile)) {
         try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
       }
@@ -359,11 +371,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
     console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
-    const downloadResult = await runFfmpegPhase(downloadArgs, 'Download');
-
-    // Activate process tracking so cancelRecording can kill it if needed.
-    // (runFfmpegPhase doesn't register in activeProcesses, so we need a separate mechanism
-    // if cancellation during download is needed; for retry logic we keep this simple.)
+    const downloadResult = await runFfmpegPhase(schedule.id, downloadArgs, 'Download');
 
     if (!downloadResult.success) {
       lastExitCode = downloadResult.exitCode;
@@ -426,7 +434,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
     console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
 
-    const remuxResult = await runFfmpegPhase(remuxArgs, 'Remux');
+    const remuxResult = await runFfmpegPhase(schedule.id, remuxArgs, 'Remux');
 
     // Always try to clean up temp segments file after remux (regardless of outcome).
     if (fs.existsSync(attemptSegmentsFile)) {
