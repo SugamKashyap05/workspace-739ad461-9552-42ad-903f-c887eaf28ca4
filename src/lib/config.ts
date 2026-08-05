@@ -6,6 +6,7 @@ export interface SystemConfig {
     default_stream_quality: "720p" | "1080p" | "4K";
     maxConcurrentRecordings: number;
     retentionDays: number;
+    recordingQuality?: { crf: number; preset: string; maxResolution: string };
     [key: string]: any;
 }
 
@@ -15,6 +16,7 @@ export const defaultSystemConfig: SystemConfig = {
     default_stream_quality: "1080p",
     maxConcurrentRecordings: 3,
     retentionDays: 14,
+    recordingQuality: { crf: 23, preset: 'fast', maxResolution: '1080p' },
 };
 
 export async function getSystemConfig(): Promise<SystemConfig> {

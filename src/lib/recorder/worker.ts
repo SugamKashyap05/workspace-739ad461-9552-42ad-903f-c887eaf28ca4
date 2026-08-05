@@ -455,16 +455,36 @@ async function startRecording(schedule: RecordingSchedule) {
     console.log(`[Recorder Worker] Phase 1 complete. Starting Phase 2: Remux to MP4 for schedule ${schedule.id}`);
 
     // --- Phase 2: Remux the downloaded .ts segments into a final MP4 ---
-    const remuxArgs = [
+    // Read recording quality profile from system config (defaults: CRF 23, preset fast, 1080p max).
+    const qualityConfig = await getSystemConfig().catch(() => null);
+    const quality = qualityConfig?.recordingQuality ?? { crf: 23, preset: 'fast', maxResolution: '1080p' };
+
+    const remuxArgs: string[] = [
       '-y',
       '-i', attemptSegmentsFile,
       '-metadata', `title=${schedule.title || ''}`,
       '-metadata', `artist=${schedule.channelId || ''}`,
       '-metadata', `show_name=${schedule.title || ''}`,
-      '-c', 'copy',
+      '-c:v', 'libx264',
+      '-crf', String(quality.crf ?? 23),
+      '-preset', quality.preset ?? 'fast',
+      '-c:a', 'copy',
       '-movflags', '+faststart',
-      attemptFilePath,
     ];
+
+    // Apply resolution scaling when maxResolution is set and not 'source'.
+    const maxRes = quality.maxResolution ?? '1080p';
+    if (maxRes !== 'source') {
+      const resMap: Record<string, [string, string]> = {
+        '720p': ['1280', '720'],
+        '1080p': ['1920', '1080'],
+        '4K': ['3840', '2160'],
+      };
+      const [width, height] = resMap[maxRes] ?? ['1920', '1080'];
+      remuxArgs.push('-vf', `scale='min(${width},iw)':'min(${height},ih)':force_original_aspect_ratio=decrease`);
+    }
+
+    remuxArgs.push(attemptFilePath);
 
     console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
 
