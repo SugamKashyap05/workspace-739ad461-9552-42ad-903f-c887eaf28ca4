@@ -317,6 +317,16 @@ async function startRecording(schedule: RecordingSchedule) {
     return;
   }
 
+  // --- Catchup/startover support (Task 2.4): seek backward if schedule started in the past ---
+  const now = new Date();
+  const scheduledStart = new Date(schedule.start);
+  const seekBackMs = now.getTime() - scheduledStart.getTime();
+  const seekBackSec = Math.min(Math.floor(seekBackMs / 1000), 3600); // max 1 hour seek back
+
+  if (seekBackSec > 0) {
+    console.log(`[Recorder Worker] Schedule ${schedule.id}: seeking back ${seekBackSec}s to scheduled start time.`);
+  }
+
   const channelName = sanitizeFilename(schedule.channelId || 'unknown');
   const programTitle = sanitizeFilename(schedule.title || 'unknown');
   const startISO = new Date(schedule.start).toISOString().replace(/[:.]/g, '-').substring(0, 19);
@@ -380,11 +390,18 @@ async function startRecording(schedule: RecordingSchedule) {
       '-reconnect', '1',
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '5',
+    ];
+
+    if (seekBackSec > 0) {
+      downloadArgs.push('-ss', `-${seekBackSec}`);
+    }
+
+    downloadArgs.push(
       '-i', channelUrl,
       '-c', 'copy',
       '-f', 'mpegts',
       attemptSegmentsFile,
-    ];
+    );
 
     console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
