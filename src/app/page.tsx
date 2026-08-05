@@ -1265,7 +1265,7 @@ export default function IPTVPlayer() {
       </main>
 
       {/* RecordingControl */}
-      <RecordingControl />
+      <RecordingControl channelId={selectedChannel?.id} />
 
       {/* Keyboard Shortcuts Help */}
       <HelpModal

@@ -158,6 +158,8 @@ function VideoPlayer({
   // Recording control
   const { handleRecordChannel, handleStopRecording } = useRecordingControl();
   const isRecording = useRecordingStore((state) => state.isRecording);
+  const recordingChannelIds = useRecordingStore((state) => state.recordingChannelIds);
+  const showingRecording = isRecording || recordingChannelIds.includes(selectedChannel?.id || '');
 
   // Sync video visibility with background audio mode
   useEffect(() => {
@@ -421,7 +423,7 @@ function VideoPlayer({
                 </Button>
 
                 {/* Recording Status */}
-                {isRecording ? (
+                {showingRecording ? (
                   <Badge variant="destructive" className="flex items-center gap-1 h-8 text-xs">
                     <Circle className="h-2 w-2 animate-pulse" />
                     Recording
@@ -443,7 +445,7 @@ function VideoPlayer({
                   </Button>
                 )}
 
-                {isRecording && (
+                {showingRecording && (
                   <Button
                     variant="ghost"
                     size="sm"

@@ -81,10 +81,16 @@ export function useRecordingControl() {
   return { handleRecordChannel, handleStopRecording, isRecording, scheduleId };
 }
 
-function RecordingControl() {
-  const isRecording = useRecordingStore((state) => state.isRecording);
+interface RecordingControlProps {
+  channelId?: string;
+}
 
-  if (isRecording) {
+function RecordingControl({ channelId }: RecordingControlProps) {
+  const isRecording = useRecordingStore((state) => state.isRecording);
+  const recordingChannelIds = useRecordingStore((state) => state.recordingChannelIds);
+  const isActive = isRecording || (channelId ? recordingChannelIds.includes(channelId) : false);
+
+  if (isActive) {
     return (
       <Badge variant="destructive" className="flex items-center gap-1">
         <Circle className="h-2 w-2 animate-pulse" />
