@@ -8,12 +8,17 @@ import { validateStreamUrl } from '@/lib/validate-url';
 import { RecordingSchedule } from '@prisma/client';
 
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
+const SEGMENTS_DIR = path.join(process.cwd(), 'data', 'recordings', 'segments');
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
 const inFlightSchedules = new Set<string>();
 
 if (!fs.existsSync(RECORDINGS_DIR)) {
   fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+}
+
+if (!fs.existsSync(SEGMENTS_DIR)) {
+  fs.mkdirSync(SEGMENTS_DIR, { recursive: true });
 }
 
 async function checkFfmpegRunning(filePath: string): Promise<boolean> {
@@ -256,120 +261,206 @@ async function startRecording(schedule: RecordingSchedule) {
     data: { status: 'active' },
   });
 
-  const tryFfmpeg = (encoder: 'h264_nvenc' | 'libx264'): Promise<boolean> => {
-    return new Promise((resolve) => {
-      console.log(`[Recorder Worker] Attempting FFmpeg with encoder: ${encoder}`);
-      console.log(`[Recorder Worker] Stream URL: ${channelUrl}`);
-      console.log(`[Recorder Worker] Output file: ${filePath}`);
+  const segmentsFile = path.join(SEGMENTS_DIR, `${schedule.id}-segments.ts`);
 
-      const ffmpegArgs = [
-        '-y',
-        '-reconnect', '1',
-        '-reconnect_streamed', '1',
-        '-reconnect_delay_max', '5',
-        '-i', channelUrl,
-        '-metadata', `title=${schedule.title || ''}`,
-        '-metadata', `artist=${schedule.channelId || ''}`,
-        '-metadata', `show_name=${schedule.title || ''}`,
-        '-c:v', encoder,
-        '-preset', 'fast',
-        '-c:a', 'copy',
-        '-f', 'mp4',
-        filePath,
-      ];
+  // Phase 1: Download HLS segments to a temporary .ts file
+  const downloadSuccess = await new Promise<boolean>((resolve) => {
+    console.log(`[Recorder Worker] Phase 1: Downloading HLS segments for schedule ${schedule.id}`);
+    console.log(`[Recorder Worker] Stream URL: ${channelUrl}`);
+    console.log(`[Recorder Worker] Temp segments file: ${segmentsFile}`);
 
-      console.log(`[Recorder Worker] FFmpeg command: ffmpeg ${ffmpegArgs.join(' ')}`);
+    const downloadArgs = [
+      '-y',
+      '-reconnect', '1',
+      '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '5',
+      '-i', channelUrl,
+      '-c', 'copy',
+      '-f', 'mpegts',
+      segmentsFile,
+    ];
 
-      const child = spawn('ffmpeg', ffmpegArgs);
+    console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
-      let initFailed = false;
-      let stderrBuffer = '';
+    const child = spawn('ffmpeg', downloadArgs);
 
-      child.stderr.on('data', (data) => {
-        const output = data.toString();
-        stderrBuffer += output;
-        if (
-          output.includes('Cannot load libnvidia-encode') ||
-          output.includes('No NVENC capable devices found') ||
-          output.includes('Driver does not support the required nvenc API version') ||
-          output.includes('Cannot load nvcuda.dll')
-        ) {
-          initFailed = true;
-        }
-      });
-
-      child.stdout.on('data', (data) => {
-        console.log(`[Recorder Worker] FFmpeg stdout: ${data.toString().trim()}`);
-      });
-
-      child.on('error', (err) => {
-        console.error(`[Recorder Worker] FFmpeg process error: ${err.message}`);
-        console.error(`[Recorder Worker] Is FFmpeg installed and on PATH?`);
-        activeProcesses.delete(schedule.id);
-        resolve(false);
-      });
-
-      child.on('close', async (code) => {
-        if (initFailed && encoder === 'h264_nvenc') {
-          console.log('[Recorder Worker] h264_nvenc failed to initialize. Falling back to libx264.');
-          resolve(false);
-          return;
-        }
-
-        if (code !== 0 && code !== 255) {
-          console.error(`[Recorder Worker] FFmpeg exited with code ${code} for schedule ${schedule.id}`);
-          const lastStderr = stderrBuffer.slice(-500);
-          console.error(`[Recorder Worker] FFmpeg stderr (last 500 chars):\n${lastStderr}`);
-        }
-
-        activeProcesses.delete(schedule.id);
-        activeRecordingChannelIds.delete(schedule.channelId);
-        inFlightSchedules.delete(schedule.id);
-
-        let finalStatus = 'completed';
-        if (code !== 0 && code !== 255) {
-          finalStatus = 'failed';
-        }
-
-        let fileSize = BigInt(0);
-        if (fs.existsSync(filePath)) {
-          fileSize = BigInt(fs.statSync(filePath).size);
-        }
-
-        await db.recordedMedia.update({
-          where: { id: media.id },
-          data: { status: finalStatus, fileSize, encoderUsed: encoder, completedAt: new Date() },
-        });
-
-        await db.recordingSchedule.update({
-          where: { id: schedule.id },
-          data: { status: finalStatus },
-        });
-
-        console.log(`[Recorder Worker] Recording finished for ${schedule.id} with status ${finalStatus} (exit code: ${code})`);
-        resolve(code === 0 || code === 255);
-      });
-
-      setTimeout(() => {
-        if (!initFailed && child.exitCode === null) {
-          console.log(`[Recorder Worker] FFmpeg is running successfully with ${encoder}. Recording in progress...`);
-          activeProcesses.set(schedule.id, child);
-          activeRecordingChannelIds.add(schedule.channelId);
-          const startedAt = new Date();
-          db.recordedMedia.update({
-            where: { id: media.id },
-            data: { encoderUsed: encoder, startedAt },
-          }).catch(console.error);
-          resolve(true);
-        }
-      }, 5000);
+    child.stderr.on('data', (data) => {
+      console.log(`[Recorder Worker] Download stderr: ${data.toString().trim()}`);
     });
-  };
 
-  const nvencSuccess = await tryFfmpeg('h264_nvenc');
-  if (!nvencSuccess) {
-    await tryFfmpeg('libx264');
+    child.stdout.on('data', (data) => {
+      console.log(`[Recorder Worker] Download stdout: ${data.toString().trim()}`);
+    });
+
+    child.on('error', (err) => {
+      console.error(`[Recorder Worker] Download FFmpeg process error: ${err.message}`);
+      activeProcesses.delete(schedule.id);
+      resolve(false);
+    });
+
+    child.on('close', async (code) => {
+      activeProcesses.delete(schedule.id);
+      activeRecordingChannelIds.delete(schedule.channelId);
+
+      if (code !== 0 && code !== 255) {
+        console.error(`[Recorder Worker] Download FFmpeg exited with code ${code} for schedule ${schedule.id}`);
+        // Clean up temp file on download failure
+        if (fs.existsSync(segmentsFile)) {
+          try {
+            fs.unlinkSync(segmentsFile);
+          } catch (cleanupErr) {
+            console.error(`[Recorder Worker] Error deleting temp segments file:`, cleanupErr);
+          }
+        }
+      }
+
+      resolve(code === 0 || code === 255);
+    });
+
+    activeProcesses.set(schedule.id, child);
+    activeRecordingChannelIds.add(schedule.channelId);
+    console.log(`[Recorder Worker] Download phase started for schedule ${schedule.id}`);
+  });
+
+  if (!downloadSuccess) {
+    console.error(`[Recorder Worker] Download phase failed for schedule ${schedule.id}. Marking as failed.`);
+    await db.recordedMedia.update({
+      where: { id: media.id },
+      data: { status: 'failed', completedAt: new Date() },
+    });
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed' },
+    });
+    return;
   }
+
+  // Verify segments file exists and has content before remuxing
+  if (!fs.existsSync(segmentsFile) || fs.statSync(segmentsFile).size === 0) {
+    console.error(`[Recorder Worker] Segments file missing or empty for schedule ${schedule.id}. Marking as failed.`);
+    if (fs.existsSync(segmentsFile)) {
+      try { fs.unlinkSync(segmentsFile); } catch { /* ignore */ }
+    }
+    await db.recordedMedia.update({
+      where: { id: media.id },
+      data: { status: 'failed', completedAt: new Date() },
+    });
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed' },
+    });
+    return;
+  }
+
+  console.log(`[Recorder Worker] Phase 1 complete. Starting Phase 2: Remux to MP4 for schedule ${schedule.id}`);
+
+  // Phase 2: Remux the downloaded .ts segments into a final MP4
+  const remuxSuccess = await new Promise<boolean>((resolve) => {
+    const remuxArgs = [
+      '-y',
+      '-i', segmentsFile,
+      '-metadata', `title=${schedule.title || ''}`,
+      '-metadata', `artist=${schedule.channelId || ''}`,
+      '-metadata', `show_name=${schedule.title || ''}`,
+      '-c', 'copy',
+      '-movflags', '+faststart',
+      filePath,
+    ];
+
+    console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
+
+    const child = spawn('ffmpeg', remuxArgs);
+
+    child.stderr.on('data', (data) => {
+      console.log(`[Recorder Worker] Remux stderr: ${data.toString().trim()}`);
+    });
+
+    child.stdout.on('data', (data) => {
+      console.log(`[Recorder Worker] Remux stdout: ${data.toString().trim()}`);
+    });
+
+    child.on('error', (err) => {
+      console.error(`[Recorder Worker] Remux FFmpeg process error: ${err.message}`);
+      activeProcesses.delete(schedule.id);
+      resolve(false);
+    });
+
+    activeProcesses.set(schedule.id, child);
+
+    child.on('close', async (code) => {
+      activeProcesses.delete(schedule.id);
+      activeRecordingChannelIds.delete(schedule.channelId);
+      inFlightSchedules.delete(schedule.id);
+
+      // Clean up temp segments file regardless of outcome
+      if (fs.existsSync(segmentsFile)) {
+        try {
+          fs.unlinkSync(segmentsFile);
+        } catch (cleanupErr) {
+          console.error(`[Recorder Worker] Error deleting temp segments file during cleanup:`, cleanupErr);
+        }
+      }
+
+      if (code !== 0 && code !== 255) {
+        console.error(`[Recorder Worker] Remux FFmpeg exited with code ${code} for schedule ${schedule.id}`);
+        // Clean up partial output file on remux failure
+        if (fs.existsSync(filePath)) {
+          try {
+            fs.unlinkSync(filePath);
+          } catch (cleanupErr) {
+            console.error(`[Recorder Worker] Error deleting partial output file:`, cleanupErr);
+          }
+        }
+      }
+
+      resolve(code === 0 || code === 255);
+    });
+  });
+
+  if (!remuxSuccess) {
+    console.error(`[Recorder Worker] Remux phase failed for schedule ${schedule.id}. Marking as failed.`);
+    await db.recordedMedia.update({
+      where: { id: media.id },
+      data: { status: 'failed', completedAt: new Date() },
+    });
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed' },
+    });
+    return;
+  }
+
+  // Verify the final output file exists and has content
+  let fileSize = BigInt(0);
+  if (fs.existsSync(filePath)) {
+    fileSize = BigInt(fs.statSync(filePath).size);
+  }
+
+  if (fileSize === BigInt(0)) {
+    console.error(`[Recorder Worker] Remux output file is empty for schedule ${schedule.id}. Marking as failed.`);
+    if (fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath); } catch { /* ignore */ }
+    }
+    await db.recordedMedia.update({
+      where: { id: media.id },
+      data: { status: 'failed', completedAt: new Date() },
+    });
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed' },
+    });
+    return;
+  }
+
+  console.log(`[Recorder Worker] Recording finished for schedule ${schedule.id} — completed successfully.`);
+  await db.recordedMedia.update({
+    where: { id: media.id },
+    data: { status: 'completed', fileSize, completedAt: new Date() },
+  });
+  await db.recordingSchedule.update({
+    where: { id: schedule.id },
+    data: { status: 'completed' },
+  });
 }
 
 async function getMaxConcurrentFFmpeg(): Promise<number> {
