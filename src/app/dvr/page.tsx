@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { formatDistanceToNow } from 'date-fns';
-import { Trash2, XCircle, Play, Circle } from 'lucide-react';
+import { Trash2, XCircle, Play, Circle, Square } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 type Recording = {
@@ -82,6 +82,18 @@ export default function DVRPage() {
       if (res.ok) {
         setSchedules((prev) => prev.filter((s) => s.id !== id));
         toast({ title: 'Cancelled', description: 'Schedule cancelled.' });
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleStopRecording = async (id: string) => {
+    try {
+      const res = await fetch(`/api/dvr/schedules/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setSchedules((prev) => prev.filter((s) => s.id !== id));
+        toast({ title: 'Stopped', description: 'Recording stopped and schedule removed.' });
       }
     } catch (e) {
       console.error(e);
@@ -189,6 +201,16 @@ export default function DVRPage() {
                         onClick={() => handleCancelSchedule(sched.id)}
                       >
                         <XCircle className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {sched.status === 'active' && (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => handleStopRecording(sched.id)}
+                      >
+                        <Square className="h-4 w-4 mr-1" />
+                        Stop Recording
                       </Button>
                     )}
                   </div>
