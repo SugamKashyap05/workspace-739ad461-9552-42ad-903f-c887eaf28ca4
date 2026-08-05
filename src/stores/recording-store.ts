@@ -25,7 +25,14 @@ export const useRecordingStore = create<RecordingStore>()(
             const res = await fetch('/api/dvr/recording-status');
             if (res.ok) {
               const data = await res.json();
-              set({ recordingChannelIds: data.recordingChannelIds || [] });
+              set((state) => {
+                const next: Partial<RecordingState> = { recordingChannelIds: data.recordingChannelIds || [] };
+                if (state.scheduleId && !data.recordingScheduleIds?.includes(state.scheduleId)) {
+                  next.isRecording = false;
+                  next.scheduleId = null;
+                }
+                return next;
+              });
             }
           } catch {
             // Silently ignore fetch errors
