@@ -205,9 +205,10 @@ function runFfmpegPhase(scheduleId: string, args: string[], label: string): Prom
     const child = spawn('ffmpeg', args);
     let stderr = '';
 
-    // Register in activeProcesses once spawn succeeds and process is running.
+    // Register in activeProcesses and activeRecordingChannelIds once spawn succeeds and process is running.
     if (child.exitCode === null) {
       activeProcesses.set(scheduleId, child);
+      activeRecordingChannelIds.add(scheduleId);
     }
 
     child.stderr.on('data', (data) => {
@@ -222,11 +223,13 @@ function runFfmpegPhase(scheduleId: string, args: string[], label: string): Prom
     child.on('error', (err) => {
       console.error(`[Recorder Worker] ${label} FFmpeg process error: ${err.message}`);
       activeProcesses.delete(scheduleId);
+      activeRecordingChannelIds.delete(scheduleId);
       resolve({ success: false, exitCode: null, stderr });
     });
 
     child.on('close', (code) => {
       activeProcesses.delete(scheduleId);
+      activeRecordingChannelIds.delete(scheduleId);
       if (code !== 0 && code !== 255) {
         console.error(`[Recorder Worker] ${label} FFmpeg exited with code ${code}`);
       }
@@ -603,14 +606,12 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
 
   activeProcesses.delete(scheduleId);
   inFlightSchedules.delete(scheduleId);
-  // Remove from channel IDs set — will be cleaned up by the close handler as well,
-  // but we do it here for immediacy.
+
+  // Fetch media records for partial file cleanup.
+  // activeRecordingChannelIds cleanup is now handled by runFfmpegPhase() close/error handlers.
   const mediaRecords = await db.recordedMedia.findMany({
     where: { scheduleId },
   });
-  for (const media of mediaRecords) {
-    activeRecordingChannelIds.delete(media.channelId);
-  }
 
   // Clean up partial files before updating status
   await Promise.all(
