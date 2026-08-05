@@ -13,6 +13,7 @@ const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
+const activeChannelProcesses = new Map<string, ChildProcess>(); // channelId -> process
 const inFlightSchedules = new Set<string>();
 
 if (!fs.existsSync(RECORDINGS_DIR)) {
@@ -200,15 +201,16 @@ interface FfmpegPhaseResult {
   stderr: string;
 }
 
-function runFfmpegPhase(scheduleId: string, args: string[], label: string): Promise<FfmpegPhaseResult> {
+function runFfmpegPhase(scheduleId: string, channelId: string, args: string[], label: string): Promise<FfmpegPhaseResult> {
   return new Promise((resolve) => {
     const child = spawn('ffmpeg', args);
     let stderr = '';
 
-    // Register in activeProcesses and activeRecordingChannelIds once spawn succeeds and process is running.
+    // Register in activeProcesses and activeChannelProcesses once spawn succeeds and process is running.
     if (child.exitCode === null) {
       activeProcesses.set(scheduleId, child);
-      activeRecordingChannelIds.add(scheduleId);
+      activeRecordingChannelIds.add(channelId);
+      activeChannelProcesses.set(channelId, child);
     }
 
     child.stderr.on('data', (data) => {
@@ -223,13 +225,15 @@ function runFfmpegPhase(scheduleId: string, args: string[], label: string): Prom
     child.on('error', (err) => {
       console.error(`[Recorder Worker] ${label} FFmpeg process error: ${err.message}`);
       activeProcesses.delete(scheduleId);
-      activeRecordingChannelIds.delete(scheduleId);
+      activeRecordingChannelIds.delete(channelId);
+      activeChannelProcesses.delete(channelId);
       resolve({ success: false, exitCode: null, stderr });
     });
 
     child.on('close', (code) => {
       activeProcesses.delete(scheduleId);
-      activeRecordingChannelIds.delete(scheduleId);
+      activeRecordingChannelIds.delete(channelId);
+      activeChannelProcesses.delete(channelId);
       if (code !== 0 && code !== 255) {
         console.error(`[Recorder Worker] ${label} FFmpeg exited with code ${code}`);
       }
@@ -257,6 +261,16 @@ async function startRecording(schedule: RecordingSchedule) {
 
   if (currentSchedule?.status !== 'pending') {
     console.log(`[Recorder Worker] Schedule ${schedule.id} status is '${currentSchedule?.status}' — skipping recording start.`);
+    inFlightSchedules.delete(schedule.id);
+    return;
+  }
+
+  // Guard against duplicate channel recording: if another process is already
+  // recording this channel, defer this schedule (it will be picked up on the
+  // next check cycle when the channel is no longer recording).
+  const existingChannelProc = activeChannelProcesses.get(schedule.channelId);
+  if (existingChannelProc && existingChannelProc.exitCode === null) {
+    console.log(`[Recorder Worker] Channel ${schedule.channelId} already recording — deferring schedule ${schedule.id}.`);
     inFlightSchedules.delete(schedule.id);
     return;
   }
@@ -374,7 +388,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
     console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
-    const downloadResult = await runFfmpegPhase(schedule.id, downloadArgs, 'Download');
+    const downloadResult = await runFfmpegPhase(schedule.id, schedule.channelId, downloadArgs, 'Download');
 
     if (!downloadResult.success) {
       lastExitCode = downloadResult.exitCode;
@@ -437,7 +451,7 @@ async function startRecording(schedule: RecordingSchedule) {
 
     console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
 
-    const remuxResult = await runFfmpegPhase(schedule.id, remuxArgs, 'Remux');
+    const remuxResult = await runFfmpegPhase(schedule.id, schedule.channelId, remuxArgs, 'Remux');
 
     // Always try to clean up temp segments file after remux (regardless of outcome).
     if (fs.existsSync(attemptSegmentsFile)) {
@@ -679,12 +693,20 @@ export function startRecorderWorker(): () => void {
         // Process may already be dead
       }
     }
+    for (const [, proc] of activeChannelProcesses) {
+      try {
+        proc.kill('SIGINT');
+      } catch {
+        // Process may already be dead
+      }
+    }
     activeProcesses.clear();
+    activeChannelProcesses.clear();
     console.log('[Recorder Worker] Stopped.');
   };
 }
 
-export { activeProcesses, activeRecordingChannelIds };
+export { activeProcesses, activeRecordingChannelIds, activeChannelProcesses };
 
 export function stopRecorderWorker() {
   if (recorderInterval !== null) {
@@ -698,7 +720,15 @@ export function stopRecorderWorker() {
       // Process may already be dead
     }
   }
+  for (const [, proc] of activeChannelProcesses) {
+    try {
+      proc.kill('SIGINT');
+    } catch {
+      // Process may already be dead
+    }
+  }
   activeProcesses.clear();
+  activeChannelProcesses.clear();
   activeRecordingChannelIds.clear();
   console.log('[Recorder Worker] Stopped.');
 }
