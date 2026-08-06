@@ -196,6 +196,7 @@ model EpgProgram {
   recordingSchedules RecordingSchedule[]
   title              String
   description        String?
+  rating             String?
   start              DateTime
   end                DateTime
   createdAt          DateTime            @default(now())

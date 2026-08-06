@@ -21,7 +21,7 @@ CREATE TABLE "RecordedMedia_new" (
     CONSTRAINT "RecordedMedia_scheduleId_fkey" FOREIGN KEY ("scheduleId") REFERENCES "RecordingSchedule" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "RecordedMedia_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
-INSERT INTO "RecordedMedia_new" SELECT * FROM "RecordedMedia";
+INSERT INTO "RecordedMedia_new" ("id", "userId", "channelId", "scheduleId", "title", "filePath", "fileSize", "duration", "status", "encoderUsed", "error", "createdAt", "updatedAt") SELECT "id", "userId", "channelId", "scheduleId", "title", "filePath", "fileSize", "duration", "status", "encoderUsed", "error", "createdAt", "updatedAt" FROM "RecordedMedia";
 DROP TABLE "RecordedMedia";
 ALTER TABLE "RecordedMedia_new" RENAME TO "RecordedMedia";
 PRAGMA foreign_keys=on;

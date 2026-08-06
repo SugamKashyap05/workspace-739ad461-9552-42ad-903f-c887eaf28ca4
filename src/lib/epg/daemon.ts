@@ -14,6 +14,24 @@ const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 async function syncEpg() {
   console.log('[EPG Sync Worker] Starting EPG download from', XMLTV_URL);
   try {
+    // Load shows for fuzzy title matching
+    const shows = await db.show.findMany();
+    const showNameMap = new Map<string, string>();
+    for (const show of shows) {
+      showNameMap.set(show.name.toLowerCase(), show.id);
+    }
+
+    const findShowId = (title: string): string | null => {
+      const lower = title.toLowerCase();
+      // Exact match first
+      if (showNameMap.has(lower)) return showNameMap.get(lower)!;
+      // Substring match - find the first show whose name appears in the title or vice-versa
+      for (const [name, id] of showNameMap) {
+        if (lower.includes(name) || name.includes(lower)) return id;
+      }
+      return null;
+    };
+
     const response = await fetch(XMLTV_URL);
     if (!response.ok) throw new Error(`Failed to fetch XMLTV: ${response.statusText}`);
 
@@ -56,6 +74,19 @@ async function syncEpg() {
         Array.isArray(descObj) ? descObj[0]['#text'] : descObj?.['#text'] || descObj || ''
       );
 
+      const ratingObj = prog.rating;
+      let rating: string | null = null;
+      if (ratingObj) {
+        const ratingValues = Array.isArray(ratingObj.value) ? ratingObj.value : [ratingObj.value];
+        for (const v of ratingValues) {
+          if (v && typeof v === 'object' && v['#text']) {
+            rating = String(v['#text']);
+            break;
+          }
+          if (typeof v === 'string') { rating = v; break; }
+        }
+      }
+
       const parseXmlDate = (dateStr: string) => {
         if (!dateStr) return new Date();
         const y = dateStr.substring(0, 4);
@@ -73,8 +104,10 @@ async function syncEpg() {
 
       if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
 
+      const showId = findShowId(title);
+
       await db.epgProgram.create({
-        data: { channelId, title, description, start, end },
+        data: { channelId, title, description, start, end, rating: rating ?? null, showId },
       });
       count++;
     }

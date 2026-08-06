@@ -34,6 +34,7 @@ export async function createSeriesSchedules(
   const futureEpisodes = await db.epgProgram.findMany({
     where: {
       channelId,
+      showId,
       start: { gte: now },
     },
     orderBy: { start: 'asc' },

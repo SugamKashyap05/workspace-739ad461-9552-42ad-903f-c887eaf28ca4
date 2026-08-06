@@ -95,12 +95,15 @@ export async function fetchEPG(countryCode: string): Promise<Record<string, EPGP
             const startIso = parseXMLTVDate(prog._start).toISOString();
             const stopIso = parseXMLTVDate(prog._stop).toISOString();
 
+            const ratingValue = extractRating(prog.rating);
+
             epgMap[channelId].push({
                 start: startIso,
                 stop: stopIso,
                 title: prog.title?.['#text'] || prog.title || 'No Title',
                 desc: prog.desc?.['#text'] || prog.desc || '',
-                channel: channelId
+                channel: channelId,
+                ...(ratingValue ? { rating: ratingValue } : {}),
             });
         });
 
@@ -154,4 +157,14 @@ function parseXMLTVDate(dateStr: string): Date {
 
     // No timezone offset present: XMLTV specifies this means UTC.
     return new Date(`${isoString}Z`);
+}
+
+function extractRating(ratingObj: any): string | null {
+    if (!ratingObj) return null;
+    const values = Array.isArray(ratingObj.value) ? ratingObj.value : [ratingObj.value];
+    for (const v of values) {
+        if (v && typeof v === 'object' && v['#text']) return String(v['#text']);
+        if (typeof v === 'string') return v;
+    }
+    return null;
 }

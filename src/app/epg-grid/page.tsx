@@ -51,24 +51,16 @@ export default function EPGGridPage() {
         const data = await playlistRes.json();
         setChannels(data.channels || []);
 
-        // Fetch EPG data for all channels
-        const epgPromises = (data.channels || []).slice(0, 30).map(async (ch: ExtendedChannel) => {
-          if (!ch.tvgId) return null;
-          try {
-            const res = await fetch(`/api/epg/${ch.tvgId}`);
-            if (res.ok) return { tvgId: ch.tvgId, programs: await res.json() };
-          } catch {
-            return null;
+        // Fetch EPG data for all channels (bulk endpoint)
+        const bulkRes = await fetch(`/api/iptv/epg?country=${selectedCountry}`);
+        if (bulkRes.ok) {
+          const bulkData = await bulkRes.json();
+          const epgMap: Record<string, any[]> = {};
+          for (const [tvgId, program] of Object.entries(bulkData)) {
+            epgMap[tvgId] = [program];
           }
-          return null;
-        });
-
-        const results = (await Promise.all(epgPromises)).filter(Boolean) as any[];
-        const epgMap: Record<string, any[]> = {};
-        for (const result of results) {
-          epgMap[result.tvgId] = result.programs;
+          setEpgData(epgMap);
         }
-        setEpgData(epgMap);
       } catch (err) {
         console.error('Failed to fetch EPG data:', err);
       } finally {
@@ -77,7 +69,7 @@ export default function EPGGridPage() {
     }
 
     fetchData();
-  }, [selectedCountry]);
+  }, [selectedCountry, selectedDate]);
 
   const now = new Date();
 
@@ -218,7 +210,7 @@ export default function EPGGridPage() {
 
                   {/* Time Slots */}
                   {HOURS_24.map(({ hour }) => {
-                    const programs = getProgramsForSlot(channel.id, hour);
+                    const programs = getProgramsForSlot(channel.tvgId || '', hour);
                     return (
                       <div
                         key={hour}
