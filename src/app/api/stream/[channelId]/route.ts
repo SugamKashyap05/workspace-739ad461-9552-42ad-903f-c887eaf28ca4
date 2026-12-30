@@ -120,7 +120,7 @@ export async function GET(
   try {
     const { content, contentType } = await fetchManifest(streamUrl, source);
 
-    return new NextResponse(content, {
+    return new NextResponse(content as any, {
       status: 200,
       headers: {
         'Content-Type': contentType,

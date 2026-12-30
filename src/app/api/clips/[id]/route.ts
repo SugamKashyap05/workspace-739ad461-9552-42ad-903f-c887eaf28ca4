@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import fs from 'fs';
 import path from 'path';
+import { Readable } from 'stream';
 
 function getContentType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -52,7 +53,6 @@ export async function GET(
     const contentType = getContentType(filePath);
 
     if (range) {
-      // Extract the first range only (ignore multi-range requests which are unsupported).
       const match = range.replace(/bytes=/, '').split(',')[0]?.split('-');
       if (!match || match.length < 2) {
         return new NextResponse('Invalid Range', { status: 400 });
@@ -64,25 +64,67 @@ export async function GET(
       }
       const chunksize = end - start + 1;
       const file = fs.createReadStream(filePath, { start, end });
+      const webStream = Readable.toWeb(file);
 
-      const head = {
+      const headers = new Headers({
         'Content-Range': `bytes ${start}-${end}/${fileSize}`,
         'Accept-Ranges': 'bytes',
-        'Content-Length': chunksize,
+        'Content-Length': chunksize.toString(),
         'Content-Type': contentType,
-      };
+      });
 
-      return new NextResponse(file as any, { status: 206, headers: head as any });
+      return new NextResponse(webStream as any, { status: 206, headers });
     }
 
-    const head = {
-      'Content-Length': fileSize,
+    const headers = new Headers({
+      'Content-Length': fileSize.toString(),
       'Content-Type': contentType,
-    };
+      'Accept-Ranges': 'bytes',
+    });
     const file = fs.createReadStream(filePath);
-    return new NextResponse(file as any, { status: 200, headers: head as any });
+    const webStream = Readable.toWeb(file);
+    return new NextResponse(webStream as any, { status: 200, headers });
   } catch (error) {
     console.error('Error serving clip:', error);
     return new NextResponse('Internal Server Error', { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await getServerSession(authOptions);
+    if (!session || !session.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { id } = await params;
+
+    const clip = await db.clip.findUnique({
+      where: { id },
+    });
+
+    if (!clip) {
+      return NextResponse.json({ error: 'Clip not found' }, { status: 404 });
+    }
+
+    if (clip.userId !== session.user.id) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    if (clip.filePath && fs.existsSync(clip.filePath)) {
+      fs.unlinkSync(clip.filePath);
+    }
+
+    await db.clip.delete({
+      where: { id },
+    });
+
+    return NextResponse.json({ success: true, message: 'Clip deleted' });
+  } catch (error) {
+    console.error('Error deleting clip:', error);
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }

@@ -28,6 +28,7 @@ import {
   Play,
   Bell,
   Radio,
+  RefreshCw,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
@@ -49,7 +50,11 @@ interface ChannelListProps {
   history: any[];
   trending: any[];
   episodes: any[];
+  episodesLoading: boolean;
+  episodesError: string | null;
+  onRetryEpisodes: () => void;
   loading: boolean;
+  playlistError: string | null;
   showBroken: boolean;
   selectedChannel: ExtendedChannel | null;
   channelReliability: any;
@@ -98,7 +103,11 @@ function ChannelList({
   history,
   trending,
   episodes,
+  episodesLoading,
+  episodesError,
+  onRetryEpisodes,
   loading,
+  playlistError,
   showBroken,
   selectedChannel,
   channelReliability,
@@ -276,13 +285,25 @@ function ChannelList({
                       <Skeleton key={i} className="h-16 w-full" />
                     ))}
                   </div>
+                ) : playlistError ? (
+                  <div className="text-center py-8 px-4">
+                    <div className="mx-auto w-12 h-12 rounded-full bg-destructive/10 flex items-center justify-center mb-3">
+                      <Radio className="h-6 w-6 text-destructive" />
+                    </div>
+                    <p className="font-medium text-foreground">Couldn't load channels</p>
+                    <p className="text-sm text-muted-foreground mt-1">{playlistError}</p>
+                    <Button variant="outline" size="sm" className="mt-4" onClick={onFetchPlaylist}>
+                      <RefreshCw className="h-4 w-4 mr-2" />
+                      Retry
+                    </Button>
+                  </div>
                 ) : filteredChannels.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {filteredChannels.map((channel) => (
-                      <button
+                      <div
                         key={channel.id}
                         onClick={() => setSelectedChannel(channel)}
-                        className={`w-full text-left p-3 rounded-lg transition-colors ${selectedChannel?.id === channel.id
+                        className={`w-full text-left p-3 rounded-lg transition-colors cursor-pointer ${selectedChannel?.id === channel.id
                           ? 'bg-primary text-primary-foreground'
                           : 'bg-secondary/50 hover:bg-secondary'
                           }`}
@@ -349,25 +370,26 @@ function ChannelList({
                             >
                               <Circle className="h-4 w-4 fill-current" />
                             </Button>
-                            <Plus
-                              className={`h-4 w-4 cursor-pointer ${isInWatchlist(channel.id) ? 'text-blue-400 fill-blue-400' : 'text-muted-foreground hover:text-blue-400'}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (isInWatchlist(channel.id)) {
-                                  const item = watchlist.find(w => w.channelId === channel.id);
-                                  if (item) onRemoveFromWatchlist(item.id);
-                                } else {
-                                  onAddToWatchlist(channel);
-                                }
-                              }}
-                              title="Add to My List"
-                            />
+                            <span title="Add to My List">
+                              <Plus
+                                className={`h-4 w-4 cursor-pointer ${isInWatchlist(channel.id) ? 'text-blue-400 fill-blue-400' : 'text-muted-foreground hover:text-blue-400'}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isInWatchlist(channel.id)) {
+                                    const item = watchlist.find(w => w.channelId === channel.id);
+                                    if (item) onRemoveFromWatchlist(item.id);
+                                  } else {
+                                    onAddToWatchlist(channel);
+                                  }
+                                }}
+                              />
+                            </span>
                             <Star
                               className={`h-4 w-4 ${isFavorite(channel.id) ? 'fill-yellow-400 text-yellow-400' : ''}`}
                             />
                           </div>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -384,17 +406,18 @@ function ChannelList({
                 {favorites.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {favorites.map((fav) => (
-                      <button
+                      <div
                         key={fav.id}
                         onClick={() => setSelectedChannel({
                           id: fav.channelId,
+                          tvgId: fav.channelId,
                           name: fav.channelName,
                           url: fav.channelUrl,
                           logo: fav.channelLogo,
                           country: fav.channelCountry,
                           source: fav.channelSource,
                         })}
-                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary"
+                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
                           {fav.channelLogo ? (
@@ -453,7 +476,7 @@ function ChannelList({
                             <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
                           </div>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -470,19 +493,19 @@ function ChannelList({
                 {watchlist.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {watchlist.map((item) => (
-                      <button
+                      <div
                         key={item.id}
                         onClick={() => {
                           setSelectedChannel({
                             id: item.channelId,
+                            tvgId: item.channelId,
                             name: item.channelName,
                             url: item.channelUrl || '',
                             logo: undefined,
                             category: undefined,
                             language: undefined,
-                            country: undefined,
-                            tvgId: undefined,
-                            source: 'iptv-org',
+                            country: selectedCountry,
+                            source: selectedSource,
                             alternatives: [],
                             reliabilityScore: 100,
                             isSoftDisabled: false,
@@ -491,7 +514,7 @@ function ChannelList({
                             healthErrorType: null,
                           } as ExtendedChannel);
                         }}
-                        className="w-full text-left p-3 rounded-lg bg-secondary/50 hover:bg-secondary transition-colors flex items-center gap-3"
+                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary flex items-center justify-between cursor-pointer"
                       >
                         <div className="flex-1 min-w-0 flex items-center gap-2">
                           <p className="font-medium truncate text-sm">{item.channelName}</p>
@@ -514,7 +537,7 @@ function ChannelList({
                         >
                           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                         </Button>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -531,17 +554,18 @@ function ChannelList({
                 {history.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {history.map((hist) => (
-                      <button
+                      <div
                         key={hist.id}
                         onClick={() => setSelectedChannel({
                           id: hist.channelId,
+                          tvgId: hist.channelId,
                           name: hist.channelName,
                           url: hist.channelUrl,
                           logo: hist.channelLogo,
                           country: hist.channelCountry,
                           source: hist.channelSource,
                         })}
-                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary"
+                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
                           {hist.channelLogo ? (
@@ -596,7 +620,7 @@ function ChannelList({
                             </Button>
                           </div>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -613,13 +637,13 @@ function ChannelList({
                 {trending.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {trending.map((item, index) => (
-                      <button
+                      <div
                         key={item.id}
                         onClick={() => {
                           const channel = playlist?.channels.find((ch: any) => ch.id === item.channelId);
                           if (channel) setSelectedChannel(channel);
                         }}
-                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary"
+                        className="w-full text-left p-3 rounded-lg transition-colors bg-secondary/50 hover:bg-secondary cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
                           <Badge className="text-xs">#{index + 1}</Badge>
@@ -658,7 +682,7 @@ function ChannelList({
                             <Circle className="h-4 w-4 fill-current" />
                           </Button>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -672,7 +696,21 @@ function ChannelList({
 
             <TabsContent value="episodes" className="mt-4 flex-1">
               <ScrollArea className="h-[400px]">
-                {episodes.length > 0 && (
+                {episodesLoading ? (
+                  <div className="space-y-2 p-2">
+                    {[...Array(4)].map((_, index) => (
+                      <Skeleton key={index} className="h-20 w-full" />
+                    ))}
+                  </div>
+                ) : episodesError ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <p className="text-destructive">Unable to load EPG</p>
+                    <p className="text-xs mt-1">{episodesError}</p>
+                    <Button size="sm" variant="outline" className="mt-3" onClick={onRetryEpisodes}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : episodes.length > 0 && (
                   <div className="flex justify-end px-2 pb-1">
                     <Button
                       size="sm"
@@ -709,7 +747,7 @@ function ChannelList({
                     </Button>
                   </div>
                 )}
-                {episodes.length > 0 ? (
+                {!episodesLoading && !episodesError && episodes.length > 0 ? (
                   <div className="space-y-2 p-2">
                     {episodes.map((episode) => (
                       <div key={episode.id} className="w-full text-left p-3 rounded-lg bg-secondary/50 flex flex-col gap-2">
@@ -794,12 +832,15 @@ function ChannelList({
                       </div>
                     ))}
                   </div>
-                ) : (
+                ) : !episodesLoading && !episodesError ? (
                   <div className="text-center py-8 text-muted-foreground">
                     <p>No episodes available</p>
-                    <p className="text-xs mt-1">Select a channel with EPG data</p>
+                    <p className="text-xs mt-1">This channel has no guide data for the selected source.</p>
+                    <Button size="sm" variant="outline" className="mt-3" onClick={onRetryEpisodes}>
+                      Check Again
+                    </Button>
                   </div>
-                )}
+                ) : null}
               </ScrollArea>
             </TabsContent>
 

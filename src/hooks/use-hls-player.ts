@@ -209,7 +209,7 @@ export function useHlsPlayer({
           playVideo();
         });
 
-        hls.on(Hls.Events.SUBTITLE_TRACKS_FOUND, (_event, data) => {
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
           const tracks = (data.subtitleTracks || []).map((track: any) => ({
             kind: track.kind || 'subtitle',
             language: track.language || track.lang || 'unknown',
@@ -217,16 +217,6 @@ export function useHlsPlayer({
             src: track.url || '',
           }));
           setSubtitleTracks(tracks);
-        });
-
-        hls.on('hlsBufferStalled' as any, () => {
-          if (hls.liveSyncPosition) {
-            const latency = hls.liveSyncPosition - video.currentTime;
-            if (latency > 5) {
-              video.currentTime = hls.liveSyncPosition;
-              void video.play();
-            }
-          }
         });
 
         hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
@@ -249,8 +239,31 @@ export function useHlsPlayer({
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
           const category = classifyHlsFailure(data);
-          if (data.fatal || data.details === 'manifestLoadError') {
-            console.error('HLS Error:', JSON.stringify({
+
+          // Buffer stall recovery: a stalled live stream is transient. Snap back to
+          // the live edge and resume loading instead of freezing or failing over.
+          if (data.details === 'bufferStalledError') {
+            if (networkRecoveryCountRef.current < maxNetworkRecoveryAttempts) {
+              networkRecoveryCountRef.current += 1;
+              if (typeof hls.liveSyncPosition === 'number' && isFinite(hls.liveSyncPosition)) {
+                const latency = hls.liveSyncPosition - video.currentTime;
+                if (latency > 5) {
+                  video.currentTime = hls.liveSyncPosition;
+                }
+              }
+              callbacksRef.current.onPlaybackMessage('Reconnecting…');
+              hls.startLoad();
+            } else {
+              hls.destroy();
+              hlsRef.current = null;
+              failPlayback(getPlaybackErrorMessage(category), category);
+            }
+            return;
+          }
+
+          // Enhanced logging for all errors, fatal or not, to help debug manifest issues
+          if (data.fatal || data.details === 'manifestLoadError' || data.details === 'levelLoadError') {
+            console.error('HLS Error Details:', {
               type: data.type,
               details: data.details,
               fatal: data.fatal,
@@ -259,17 +272,30 @@ export function useHlsPlayer({
                 code: data.response.code,
                 text: data.response.text,
               } : null,
-            }, null, 2));
+            });
           }
 
           if (!data.fatal) {
+            // Special handling for non-fatal manifest load errors that might need a manual retry
+            if (data.details === 'manifestLoadError' && networkRecoveryCountRef.current < maxNetworkRecoveryAttempts) {
+               networkRecoveryCountRef.current += 1;
+               console.warn(`Non-fatal manifestLoadError, retrying load (${networkRecoveryCountRef.current}/${maxNetworkRecoveryAttempts})`);
+               hls.loadSource(streamUrl);
+            }
             return;
           }
 
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             if (networkRecoveryCountRef.current < maxNetworkRecoveryAttempts) {
               networkRecoveryCountRef.current += 1;
-              hls.startLoad();
+              
+              // If it's a manifest load error, we might need to re-load the source entirely
+              if (data.details === 'manifestLoadError') {
+                hls.loadSource(streamUrl);
+              } else {
+                hls.startLoad();
+              }
+              
               callbacksRef.current.onPlaybackMessage(`Network error, retrying (${networkRecoveryCountRef.current}/${maxNetworkRecoveryAttempts})...`);
             } else {
               hls.destroy();

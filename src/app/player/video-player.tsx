@@ -18,9 +18,7 @@ import {
   Clock,
   Database,
   Star,
-  Clipboard,
   Square,
-  Sound,
   Headphones,
   Circle,
 } from 'lucide-react';
@@ -149,12 +147,6 @@ function VideoPlayer({
     }
   }, [playbackSpeed, videoRef]);
 
-  // Clip creation state
-  const [clipStartTime, setClipStartTime] = useState<number | null>(null);
-  const [clipCreating, setClipCreating] = useState(false);
-  const [clipTitle, setClipTitle] = useState('');
-  const [clipTitleOpen, setClipTitleOpen] = useState(false);
-
   // Recording control
   const { handleRecordChannel, handleStopRecording } = useRecordingControl();
   const isRecording = useRecordingStore((state) => state.isRecording);
@@ -168,53 +160,6 @@ function VideoPlayer({
     }
   }, [isBackgroundAudioEnabled, videoRef]);
 
-  const handleClipStart = () => {
-    if (videoRef.current) {
-      setClipStartTime(Math.floor(videoRef.current.currentTime));
-    }
-  };
-
-  const handleClipStop = () => {
-    if (videoRef.current) {
-      const end = Math.floor(videoRef.current.currentTime);
-      const start = clipStartTime ?? end;
-      setClipStartTime(start);
-      setClipCreating(true);
-    }
-  };
-
-  const handleClipSave = async () => {
-    if (clipStartTime === null || !selectedChannel) return;
-    const endTime = Math.floor(videoRef.current?.currentTime || clipStartTime);
-    setClipCreating(false);
-    try {
-      const response = await fetch('/api/clips', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: clipTitle || `Clip from ${selectedChannel.name}`,
-          channelId: selectedChannel.id,
-          channelName: selectedChannel.name,
-          startTime: clipStartTime,
-          endTime,
-        }),
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setClipTitle('');
-        setClipStartTime(null);
-      }
-    } catch (error) {
-      console.error('Error saving clip:', error);
-    }
-  };
-
-  const handleClipCancel = () => {
-    setClipCreating(false);
-    setClipStartTime(null);
-    setClipTitle('');
-  };
-
   return (
     <Card>
       <CardContent className="p-0">
@@ -225,7 +170,7 @@ function VideoPlayer({
               className="w-full h-full cursor-pointer"
               onClick={() => {
                 if (videoRef.current) {
-                  videoRef.current.paused ? videoRef.current.play() : videoRef.current.pause();
+                  if (videoRef.current.paused) { videoRef.current.play(); } else { videoRef.current.pause(); }
                 }
               }}
               onPlay={() => {
@@ -269,8 +214,8 @@ function VideoPlayer({
           {/* Use Overlay Controls */}
           {isMounted && (
             <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/90 via-black/60 to-transparent transition-opacity opacity-0 hover:opacity-100 focus-within:opacity-100 z-10">
-              <div className="flex items-center gap-4 text-white">
-                <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/20 text-white" onClick={() => videoRef.current?.paused ? videoRef.current.play() : videoRef.current?.pause()}>
+              <div className="flex flex-wrap items-center gap-2 text-white">
+                <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/20 text-white shrink-0" onClick={() => videoRef.current?.paused ? videoRef.current.play() : videoRef.current?.pause()}>
                   {isPlaying ? <span className="font-bold">{"||"}</span> : <Play className="h-5 w-5 fill-current" />}
                 </Button>
 
@@ -329,77 +274,6 @@ function VideoPlayer({
                   </div>
                 )}
 
-                {/* Clip Creation Controls */}
-                {clipStartTime !== null && (
-                  <div className="flex items-center gap-2">
-                    <Badge variant="secondary" className="bg-yellow-500/20 text-yellow-400 border-yellow-500/30 text-xs">
-                      <Clock className="h-3 w-3 mr-1" />
-                      In: {formatTimestamp(new Date(clipStartTime * 1000))}
-                    </Badge>
-                    {clipCreating ? (
-                      <>
-                        <Button
-                          variant="default"
-                          size="sm"
-                          className="h-6 text-xs gap-1 bg-green-600 hover:bg-green-700"
-                          onClick={handleClipSave}
-                        >
-                          <Shield className="h-3 w-3" /> Save
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-6 text-xs"
-                          onClick={handleClipCancel}
-                        >
-                          Cancel
-                        </Button>
-                        <Dialog open={clipTitleOpen} onOpenChange={setClipTitleOpen}>
-                          <DialogTrigger asChild>
-                            <Button variant="secondary" size="sm" className="h-6 text-xs gap-1">
-                              <Clipboard className="h-3 w-3" /> Title
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent>
-                            <DialogHeader>
-                              <DialogTitle>Clip Title</DialogTitle>
-                              <DialogDescription>Set a title for your clip.</DialogDescription>
-                            </DialogHeader>
-                            <Textarea
-                              value={clipTitle}
-                              onChange={(e) => setClipTitle(e.target.value)}
-                              placeholder="Enter clip title..."
-                              className="mt-2"
-                            />
-                            <Button className="mt-3" size="sm" onClick={() => setClipTitleOpen(false)}>
-                              Done
-                            </Button>
-                          </DialogContent>
-                        </Dialog>
-                      </>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="h-6 text-xs gap-1 bg-white/10 text-white/70 hover:bg-white/20"
-                        onClick={handleClipStop}
-                      >
-                        <Square className="h-3 w-3" /> Stop
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {clipStartTime === null && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-6 text-xs gap-1 bg-white/10 text-white/70 hover:bg-white/20 border-white/20"
-                    onClick={handleClipStart}
-                  >
-                    <Clipboard className="h-3 w-3" /> Clip
-                  </Button>
-                )}
-
                 {/* Audio-Only / Background Audio Toggle */}
                 <Button
                   variant={isBackgroundAudioEnabled ? "default" : "ghost"}
@@ -424,7 +298,7 @@ function VideoPlayer({
 
                 {/* Recording Status */}
                 {showingRecording ? (
-                  <Badge variant="destructive" className="flex items-center gap-1 h-8 text-xs">
+                  <Badge variant="destructive" className="flex items-center gap-1 h-8 text-xs shrink-0">
                     <Circle className="h-2 w-2 animate-pulse" />
                     Recording
                   </Badge>
@@ -449,7 +323,7 @@ function VideoPlayer({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 px-2 bg-red-600/30 text-white border-red-500/30 hover:bg-red-600/50 text-xs gap-1"
+                    className="h-8 px-2 bg-red-600/30 text-white border-red-500/30 hover:bg-red-600/50 text-xs gap-1 shrink-0"
                     onClick={() => handleStopRecording()}
                     title="Stop recording"
                   >
@@ -503,7 +377,7 @@ function VideoPlayer({
                   </Select>
                 )}
 
-                <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/20 text-white" onClick={onToggleFullscreen}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/20 text-white shrink-0 ml-auto" onClick={onToggleFullscreen}>
                   <Tv className="h-5 w-5" />
                 </Button>
               </div>

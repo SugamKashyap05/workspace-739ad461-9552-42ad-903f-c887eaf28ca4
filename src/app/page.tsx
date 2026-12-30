@@ -1,5 +1,7 @@
 'use client';
 
+
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Hls from 'hls.js';
@@ -27,8 +29,10 @@ import {
   Sparkles,
   Shield,
   Headphones,
+  Circle,
 } from 'lucide-react';
 import { formatTimestamp } from '@/lib/format-utils';
+import { getClientCache, setClientCache } from '@/lib/client-cache';
 import type { IPTVSource } from '@/lib/iptv-sources/types';
 import { getLegacyAwareSourceName } from '@/lib/iptv-sources/source-policy';
 import { EPGProgram } from '@/types/iptv';
@@ -61,10 +65,24 @@ function resolveStreamAttempt(channel: ExtendedChannel, streamIndex: number): St
 }
 
 export default function IPTVPlayer() {
+  const [requestedChannelId, setRequestedChannelId] = useState<string | null>(null);
+  const [requestedCountry, setRequestedCountry] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<any>(null);
+
+  // O(1) channel lookup by id, replacing O(n) .find() scans in render loops.
+  const channelMap = useMemo(() => {
+    const map = new Map<string, ExtendedChannel>();
+    if (playlist?.channels) {
+      for (const ch of playlist.channels) {
+        map.set(ch.id, ch);
+      }
+    }
+    return map;
+  }, [playlist]);
   const [selectedChannel, setSelectedChannel] = useState<ExtendedChannel | null>(null);
   const [filteredChannels, setFilteredChannels] = useState<ExtendedChannel[]>([]);
   const [loading, setLoading] = useState(true);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState<SelectorSourceValue>('iptv-org');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -83,14 +101,29 @@ export default function IPTVPlayer() {
   const [history, setHistory] = useState<any[]>([]);
   const [trending, setTrending] = useState<any[]>([]);
   const [recommendations, setRecommendations] = useState<any[]>([]);
+  const [recentRecordings, setRecentRecordings] = useState<any[]>([]);
   const [episodes, setEpisodes] = useState<any[]>([]);
+  const [episodesLoading, setEpisodesLoading] = useState(false);
+  const [episodesError, setEpisodesError] = useState<string | null>(null);
   const [showBroken, setShowBroken] = useState(false);
-  const [contentFilterEnabled, setContentFilterEnabled] = useState(() => {
-    if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem('ott_content_filter') === 'true';
+  const [contentFilterEnabled, setContentFilterEnabled] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      setRequestedChannelId(params.get('channel'));
+      setRequestedCountry(params.get('country'));
     }
-    return false;
-  });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('ott_content_filter');
+      if (saved === 'true') {
+        setContentFilterEnabled(true);
+      }
+    }
+  }, []);
 
   const [channelReliability, setChannelReliability] = useState<any>(null);
   const [epgData, setEpgData] = useState<Record<string, EPGProgram>>({});
@@ -130,6 +163,7 @@ export default function IPTVPlayer() {
     channelCountry?: string;
     channelSource: IPTVSource;
   } | null>(null);
+  const goLiveManifestHandlerRef = useRef<(() => void) | null>(null);
   const currentStreamAttempt = useMemo(
     () => selectedChannel ? resolveStreamAttempt(selectedChannel, currentStreamIndex) : null,
     [selectedChannel, currentStreamIndex]
@@ -234,13 +268,20 @@ export default function IPTVPlayer() {
     setActiveSubtitleTrack(null);
   }, [selectedChannel]);
 
+  // Apply country from an EPG deep link before loading the matching playlist.
+  useEffect(() => {
+    if (requestedCountry && requestedCountry !== selectedCountry) {
+      setSelectedCountry(requestedCountry);
+    }
+  }, [requestedCountry, selectedCountry]);
+
   // Fetch playlist on mount, source, and country change
   useEffect(() => {
     fetchPlaylist();
     fetchConfig();
     fetchTrending();
     fetchEPG();
-  }, [selectedSource, selectedCountry]);
+  }, [selectedSource, selectedCountry, requestedChannelId]);
 
   // Fetch user data on session change
   useEffect(() => {
@@ -250,6 +291,7 @@ export default function IPTVPlayer() {
       fetchHistory();
       fetchReminders();
       fetchRecommendations();
+      fetchRecentRecordings();
     }
   }, [session]);
 
@@ -265,6 +307,24 @@ export default function IPTVPlayer() {
       }
     } catch (e) {
       console.error("Failed to load system config", e);
+    }
+  };
+
+  const fetchRecentRecordings = async () => {
+    try {
+      const res = await fetch("/api/dvr/recordings");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          // Only show completed recordings in the showcase
+          setRecentRecordings(data.filter((r: any) => r.status === 'completed').slice(0, 5));
+        } else {
+          setRecentRecordings([]);
+        }
+      }
+    } catch (e) {
+      console.error("Failed to fetch recent recordings", e);
+      setRecentRecordings([]);
     }
   };
 
@@ -368,7 +428,7 @@ export default function IPTVPlayer() {
         case ' ':
         case 'k':
           e.preventDefault();
-          video.paused ? video.play() : video.pause();
+          if (video.paused) { video.play(); } else { video.pause(); }
           toast({ title: video.paused ? "Paused" : "Playing", duration: 1500 });
           break;
         case 'f':
@@ -435,6 +495,7 @@ export default function IPTVPlayer() {
   }, [sleepTimer]);
 
   function handlePlaybackError(error: string, failedAttempt: StreamAttempt | null = activeStreamAttempt) {
+    console.warn('Playback error encountered:', error, failedAttempt);
 
     if (failedAttempt) {
       void reportBrokenChannel(failedAttempt);
@@ -443,27 +504,37 @@ export default function IPTVPlayer() {
     // Attempt failover if possible
     if (selectedChannel) {
       const alternatives = selectedChannel.alternatives || [];
+      const totalSources = 1 + alternatives.length; // Primary + Alternatives
+      
       if (currentStreamIndex < alternatives.length) {
         const nextIndex = currentStreamIndex + 1;
-        const nextSource = alternatives[nextIndex - 1].source;
+        const nextAttempt = resolveStreamAttempt(selectedChannel, nextIndex);
+        const nextSource = nextAttempt.source;
 
         setIsRetrying(true);
         toast({
           title: "Stream Issue Detected",
-          description: `Switching to alternative source: ${getLegacyAwareSourceName(nextSource)}...`,
+          description: `Attempting source ${nextIndex + 1} of ${totalSources}: ${getLegacyAwareSourceName(nextSource)}...`,
           duration: 3000,
         });
 
         // Short delay to allow UI to update and prevent rapid cycling
         setTimeout(() => {
           setCurrentStreamIndex(nextIndex);
-        }, 500);
+          // Force a small reset on the attempt state to ensure hooks re-trigger
+          setActiveStreamAttempt(null);
+          setTimeout(() => setActiveStreamAttempt(nextAttempt), 50);
+        }, 800);
         return;
       }
     }
 
     setIsRetrying(false);
-    setPlaybackError(error);
+    // If all alternatives failed, provide a clearer message
+    const finalError = selectedChannel?.alternatives?.length 
+      ? `All ${1 + selectedChannel.alternatives.length} stream sources failed. The channel might be offline.`
+      : error;
+    setPlaybackError(finalError);
   }
 
   const reportBrokenChannel = async (attempt: StreamAttempt) => {
@@ -493,7 +564,28 @@ export default function IPTVPlayer() {
   }, [selectedChannel]);
 
   const fetchPlaylist = async () => {
+    const cacheKey = `playlist:${selectedSource}:${selectedCountry}:${!showBroken}`;
+    const cached = getClientCache<any>(cacheKey);
+    if (cached) {
+      setPlaylist(cached);
+      if (cached.channels && cached.channels.length > 0) {
+        const lastPlayedId = localStorage.getItem('lastPlayedChannelId');
+        const deepLinkedChannel = requestedChannelId
+          ? cached.channels.find(
+              (ch: ExtendedChannel) => ch.id === requestedChannelId || ch.tvgId === requestedChannelId
+            )
+          : null;
+        const foundChannel = lastPlayedId
+          ? cached.channels.find((ch: ExtendedChannel) => ch.id === lastPlayedId)
+          : null;
+        setSelectedChannel(deepLinkedChannel || foundChannel || cached.channels[0]);
+      }
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
+    setPlaylistError(null);
     try {
       const response = await fetch(
         `/api/iptv/channels?source=${selectedSource}&country=${selectedCountry}&skipBroken=${!showBroken}`
@@ -502,18 +594,31 @@ export default function IPTVPlayer() {
 
       const data = await response.json();
       setPlaylist(data);
+      setClientCache(cacheKey, data);
 
       if (data.channels && data.channels.length > 0) {
         // Try to restore last played channel
         const lastPlayedId = localStorage.getItem('lastPlayedChannelId');
+        const deepLinkedChannel = requestedChannelId
+          ? data.channels.find(
+              (ch: ExtendedChannel) => ch.id === requestedChannelId || ch.tvgId === requestedChannelId
+            )
+          : null;
         const foundChannel = lastPlayedId
           ? data.channels.find((ch: ExtendedChannel) => ch.id === lastPlayedId)
           : null;
 
-        setSelectedChannel(foundChannel || data.channels[0]);
+        setSelectedChannel(deepLinkedChannel || foundChannel || data.channels[0]);
       }
     } catch (error) {
       console.error('Error fetching playlist:', error);
+      const message = error instanceof Error ? error.message : 'Failed to load channel list';
+      setPlaylistError(message);
+      toast({
+        title: 'Unable to load channels',
+        description: message,
+        variant: 'destructive',
+      });
     } finally {
       setLoading(false);
     }
@@ -601,9 +706,16 @@ export default function IPTVPlayer() {
       hls.stopLoad();
       hls.loadSource(activeStreamAttempt?.url || selectedChannel?.url || "");
       hls.startLoad();
-      hls.once(Hls.Events.MANIFEST_PARSED, () => {
+      // Remove any previously registered auto-play handler so repeated LIVE
+      // clicks don't accumulate duplicate MANIFEST_PARSED listeners.
+      if (goLiveManifestHandlerRef.current) {
+        hls.off(Hls.Events.MANIFEST_PARSED, goLiveManifestHandlerRef.current);
+      }
+      const handler = () => {
         video.play();
-      });
+      };
+      goLiveManifestHandlerRef.current = handler;
+      hls.once(Hls.Events.MANIFEST_PARSED, handler);
     }
   };
 
@@ -645,33 +757,56 @@ export default function IPTVPlayer() {
   };
 
   const fetchEpisodes = async (channelId: string) => {
+    setEpisodesLoading(true);
+    setEpisodesError(null);
+    setEpisodes([]);
+
     try {
-      const response = await fetch(`/api/epg/${channelId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setEpisodes(data);
+      const params = new URLSearchParams({
+        source: selectedSource,
+        country: selectedCountry,
+      });
+      const response = await fetch(`/api/epg/${encodeURIComponent(channelId)}?${params.toString()}`);
+      if (!response.ok) {
+        throw new Error(`EPG request failed (${response.status})`);
       }
+      const data = await response.json();
+      setEpisodes(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error('Error fetching episodes:', error);
+      setEpisodesError(error instanceof Error ? error.message : 'Unable to load EPG data');
+    } finally {
+      setEpisodesLoading(false);
     }
   };
 
   useEffect(() => {
-    if (selectedChannel?.tvgId) {
-      fetchEpisodes(selectedChannel.tvgId);
+    const channelId = selectedChannel?.tvgId || selectedChannel?.id;
+    if (channelId) {
+      fetchEpisodes(channelId);
     } else {
       setEpisodes([]);
+      setEpisodesError(null);
+      setEpisodesLoading(false);
     }
-  }, [selectedChannel]);
+  }, [selectedChannel?.id, selectedChannel?.tvgId, selectedSource, selectedCountry]);
 
   const fetchEPG = async () => {
     try {
       if (selectedCountry === 'all') return;
 
+      const epgCacheKey = `epg:${selectedCountry}`;
+      const cached = getClientCache<Record<string, any>>(epgCacheKey);
+      if (cached) {
+        setEpgData(cached);
+        return;
+      }
+
       const response = await fetch(`/api/iptv/epg?country=${selectedCountry}`);
       if (response.ok) {
         const data = await response.json();
         setEpgData(data);
+        setClientCache(epgCacheKey, data);
       }
     } catch (error) {
       console.error('Error fetching EPG:', error);
@@ -729,6 +864,44 @@ export default function IPTVPlayer() {
   const toggleReminder = async () => {
     await fetchReminders();
   };
+
+  const shownReminderIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!session?.user) return;
+
+    // Only poll reminders when the tab is visible; pause when hidden to avoid
+    // unnecessary network requests while the user is not looking at the page.
+    const pollReminders = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch('/api/reminders');
+        if (res.ok) {
+          const data = await res.json();
+          setReminders(data);
+          const now = new Date();
+          const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
+          for (const reminder of data) {
+            if (reminder.notifiedAt && new Date(reminder.notifiedAt) > fiveMinutesAgo) {
+              if (!shownReminderIdsRef.current.has(reminder.id)) {
+                shownReminderIdsRef.current.add(reminder.id);
+                toast({
+                  title: 'Reminder',
+                  description: `${reminder.programTitle} on ${reminder.channelName} starts soon`,
+                });
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Error polling reminders:', e);
+      }
+    };
+
+    pollReminders();
+    const interval = setInterval(pollReminders, 60000);
+    return () => clearInterval(interval);
+  }, [session, toast]);
 
   const removeFromFavorites = async (channelId: string) => {
     try {
@@ -923,6 +1096,14 @@ export default function IPTVPlayer() {
                 </Link>
               </Button>
 
+              {/* DVR Recordings */}
+              <Button asChild variant="outline" size="sm">
+                <Link href="/dvr">
+                  <Circle className="h-3 w-3 text-red-500 fill-red-500 animate-pulse" />
+                  Recordings
+                </Link>
+              </Button>
+
               {/* Source Selector */}
               <Select value={selectedSource} onValueChange={(v) => setSelectedSource(v as SelectorSourceValue)}>
                 <SelectTrigger className="w-40">
@@ -1080,7 +1261,7 @@ export default function IPTVPlayer() {
                         key={item.id}
                         className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
                         onClick={() => {
-                          const channel = playlist?.channels.find((ch: any) => ch.id === item.channelId);
+                          const channel = channelMap.get(item.channelId);
                           if (channel) setSelectedChannel(channel);
                         }}
                       >
@@ -1144,10 +1325,8 @@ export default function IPTVPlayer() {
                           key={`continue-${item.channelId}-${item.channelSource}`}
                           className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
                           onClick={() => {
-                            if (playlist?.channels) {
-                              const channel = playlist.channels.find((ch: ExtendedChannel) => ch.id === item.channelId);
-                              if (channel) setSelectedChannel(channel);
-                            }
+                            const channel = channelMap.get(item.channelId);
+                            if (channel) setSelectedChannel(channel);
                           }}
                         >
                           <CardContent className="p-4">
@@ -1183,11 +1362,11 @@ export default function IPTVPlayer() {
                         key={`${item.type}-${item.channelId || item.title}`}
                         className="min-w-[200px] cursor-pointer hover:bg-accent transition-colors"
                         onClick={() => {
-                          if (item.type === 'channel' && playlist?.channels) {
-                            const channel = playlist.channels.find((ch: any) => ch.id === item.channelId);
+                          if (item.type === 'channel' && item.channelId) {
+                            const channel = channelMap.get(item.channelId);
                             if (channel) setSelectedChannel(channel);
                           } else if (item.type === 'program' && item.channelId) {
-                            const channel = playlist?.channels.find((ch: any) => ch.id === item.channelId);
+                            const channel = channelMap.get(item.channelId);
                             if (channel) setSelectedChannel(channel);
                           }
                         }}
@@ -1213,8 +1392,52 @@ export default function IPTVPlayer() {
           </div>
 
           {/* Channel List Section */}
-          <ChannelList
-            activeTab={activeTab}
+          <div className="flex flex-col gap-6">
+            {/* Recent Recordings Showcase */}
+            {recentRecordings.length > 0 && (
+              <Card className="overflow-hidden border-red-500/20 shadow-md">
+                <div className="bg-red-500/10 px-4 py-2 flex items-center justify-between border-b border-red-500/20">
+                  <h3 className="text-sm font-bold flex items-center gap-2 text-red-600 dark:text-red-400">
+                    <Circle className="h-3 w-3 fill-current animate-pulse" />
+                    Recent Recordings
+                  </h3>
+                  <Button variant="ghost" size="sm" asChild className="h-6 text-xs px-2">
+                    <Link href="/dvr">View All</Link>
+                  </Button>
+                </div>
+                <CardContent className="p-0">
+                  <ScrollArea className="h-[200px]">
+                    <div className="divide-y divide-border">
+                      {recentRecordings.map((rec) => (
+                        <Link
+                          key={rec.id}
+                          href={`/dvr?play=${rec.id}`}
+                          className="flex items-center gap-3 p-3 hover:bg-muted/50 transition-colors group"
+                        >
+                          <div className="w-20 aspect-video bg-black rounded overflow-hidden flex-shrink-0 relative">
+                            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+                              <Play className="h-6 w-6 text-white fill-current" />
+                            </div>
+                            <div className="w-full h-full bg-secondary flex items-center justify-center">
+                              <Tv className="h-6 w-6 text-muted-foreground/40" />
+                            </div>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-semibold truncate">{rec.title}</p>
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {new Date(rec.createdAt).toLocaleDateString()}
+                            </p>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            )}
+
+            <ChannelList
+              activeTab={activeTab}
             filteredChannels={filteredChannels}
             searchQuery={searchQuery}
             selectedCategory={selectedCategory}
@@ -1227,7 +1450,14 @@ export default function IPTVPlayer() {
             history={history}
             trending={trending}
             episodes={episodes}
+            episodesLoading={episodesLoading}
+            episodesError={episodesError}
+            onRetryEpisodes={() => {
+              const channelId = selectedChannel?.tvgId || selectedChannel?.id;
+              if (channelId) fetchEpisodes(channelId);
+            }}
             loading={loading}
+            playlistError={playlistError}
             showBroken={showBroken}
             selectedChannel={selectedChannel}
             channelReliability={channelReliability}
@@ -1261,6 +1491,7 @@ export default function IPTVPlayer() {
             reminders={reminders}
             onToggleReminder={toggleReminder}
           />
+          </div>
         </div>
       </main>
 
