@@ -7,6 +7,7 @@ import { getSystemConfig } from '@/lib/config';
 import { validateStreamUrl } from '@/lib/validate-url';
 import { RecordingSchedule } from '@prisma/client';
 import { IPTVSource } from '@/lib/iptv-sources/types';
+import { sweepOrphanSegments } from './orphan-sweep';
 
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const SEGMENTS_DIR = path.join(process.cwd(), 'data', 'recordings', 'segments');
@@ -379,13 +380,30 @@ async function getFreeSpaceMB(dir: string): Promise<number> {
 
 async function getTotalRecordingsSizeMB(): Promise<number> {
   let total = 0;
-  try {
-    const files = fs.readdirSync(RECORDINGS_DIR);
-    for (const file of files) {
-      const stats = fs.statSync(path.join(RECORDINGS_DIR, file));
-      if (stats.isFile()) total += stats.size;
+
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
     }
-  } catch {}
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        try {
+          total += fs.statSync(fullPath).size;
+        } catch {
+          // Ignore files that disappear while scanning.
+        }
+      }
+    }
+  };
+
+  walk(RECORDINGS_DIR);
   return total / (1024 * 1024);
 }
 
@@ -1079,6 +1097,17 @@ export function startRecorderWorker(): () => void {
 }
 
 async function cleanupOldRecordings(): Promise<void> {
+  // 0. Remove segment files left by failed/cancelled recordings with no final file.
+  try {
+    const sweep = await sweepOrphanSegments({ dryRun: false });
+    console.log(
+      `[Recorder Worker] Orphan sweep: ${sweep.scanned} scanned, ${sweep.deleted} deleted, ` +
+        `${sweep.kept} kept, ${(sweep.releasedBytes / 1024 / 1024).toFixed(1)} MB released.`,
+    );
+  } catch (error) {
+    console.error('[Recorder Worker] Orphan sweep failed; continuing cleanup:', error);
+  }
+
   const config = await getSystemConfig().catch(() => null);
   const retentionDays = config?.retentionDays ?? parseInt(process.env.RECORDING_RETENTION_DAYS || '14', 10);
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
