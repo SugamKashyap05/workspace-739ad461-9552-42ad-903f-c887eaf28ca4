@@ -3,13 +3,10 @@ import withPWA from "@ducanh2912/next-pwa";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // Trust Caddy reverse proxy for X-Forwarded-* headers so req.ip is accurate.
-  // Without this, Next.js trusts any client-supplied X-Fowarded-For header,
-  // making IP-based rate limiting trivially bypassable.
-  trustedProxies: ['127.0.0.1', '::1'],
+
   /* config options here */
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
   webpack: (config) => {
@@ -26,6 +23,7 @@ const nextConfig: NextConfig = {
         "dev.db-journal",
         "*.db",
         "*.db-journal",
+        "**/data/**",
       ],
     };
     return config;

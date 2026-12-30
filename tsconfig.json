@@ -27,7 +27,7 @@
       "@/*": [
         "./src/*"
       ]
-    },
+    }
   },
   "include": [
     "next-env.d.ts",
@@ -38,6 +38,10 @@
   ],
   "exclude": [
     "node_modules",
-    "examples"
+    "examples",
+    "data",
+    "db",
+    "scripts",
+    "admin-dashboard"
   ]
 }
