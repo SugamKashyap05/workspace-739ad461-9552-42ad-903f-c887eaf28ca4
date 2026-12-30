@@ -4,20 +4,30 @@ import { fetchFreeTVChannels } from './free-tv';
 import { fetchLegalPlusChannels } from './legal-plus';
 import { aggregatePlaylists } from './deduplicator';
 import { getLegacyAwareSourceName, isSelectableIPTVSource } from './source-policy';
+import { getCachedPlaylist, setCachedPlaylist } from '@/lib/playlist-server-cache';
 
 /**
  * Main aggregator function to fetch channels from specified source(s)
+ *
+ * Results are cached server-side (TTL 10 min) so page refreshes and repeated
+ * API calls don't re-fetch and re-parse the remote M3U every time.
  */
 export async function fetchChannels(
   source: IPTVSource = 'iptv-org',
   country?: string,
   category?: string
 ): Promise<AggregatedPlaylist> {
-  try {
-    if (!isSelectableIPTVSource(source)) {
-      throw new Error(`Unsupported active source: ${source}`);
-    }
+  if (!isSelectableIPTVSource(source)) {
+    throw new Error(`Unsupported active source: ${source}`);
+  }
 
+  // Serve from cache when available and not expired.
+  const cached = getCachedPlaylist(source, country, category);
+  if (cached) {
+    return cached.data;
+  }
+
+  try {
     // Handle 'all' source
     if (source === 'all') {
       const [iptvOrg, freeTV, legalPlus] = await Promise.allSettled([
@@ -56,7 +66,9 @@ export async function fetchChannels(
         };
       }
 
-      return aggregatePlaylists(sourcePlaylists);
+      const result = aggregatePlaylists(sourcePlaylists);
+      setCachedPlaylist(source, result, country, category);
+      return result;
     }
 
     // Handle single source selection
@@ -75,7 +87,7 @@ export async function fetchChannels(
         throw new Error(`Unknown source: ${source}`);
     }
 
-    return aggregatePlaylists({
+    const result = aggregatePlaylists({
       [source]: {
         source,
         sourceUrl: playlist.sourceUrl,
@@ -86,6 +98,8 @@ export async function fetchChannels(
         languages: playlist.languages,
       },
     });
+    setCachedPlaylist(source, result, country, category);
+    return result;
   } catch (error) {
     console.error('Error aggregating channels:', error);
     throw error;

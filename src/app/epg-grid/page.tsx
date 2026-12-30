@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Clock, Tv, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { IPTVSource } from '@/lib/iptv-sources/types';
 import type { ExtendedChannel } from '@/app/player/types';
 
 type TimeBlock = {
@@ -34,16 +35,20 @@ export default function EPGGridPage() {
   const [channels, setChannels] = useState<ExtendedChannel[]>([]);
   const [epgData, setEpgData] = useState<Record<string, any[]>>({});
   const [selectedCountry, setSelectedCountry] = useState('us');
+  const [selectedSource, setSelectedSource] = useState<IPTVSource>('iptv-org');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [currentHour, setCurrentHour] = useState(new Date().getHours());
 
   useEffect(() => {
     async function fetchData() {
       setLoading(true);
+      setError(null);
+      setEpgData({});
       try {
         const playlistRes = await fetch(
-          `/api/iptv/channels?country=${selectedCountry}&source=iptv-org`
+          `/api/iptv/channels?country=${selectedCountry}&source=${selectedSource}`
         );
         if (!playlistRes.ok) {
           throw new Error(`Failed to fetch channels: ${playlistRes.status}`);
@@ -51,25 +56,39 @@ export default function EPGGridPage() {
         const data = await playlistRes.json();
         setChannels(data.channels || []);
 
-        // Fetch EPG data for all channels (bulk endpoint)
-        const bulkRes = await fetch(`/api/iptv/epg?country=${selectedCountry}`);
-        if (bulkRes.ok) {
-          const bulkData = await bulkRes.json();
-          const epgMap: Record<string, any[]> = {};
-          for (const [tvgId, program] of Object.entries(bulkData)) {
-            epgMap[tvgId] = [program];
-          }
-          setEpgData(epgMap);
+        // Request the same source and exact selected local day used by the grid.
+        const dayStart = new Date(selectedDate);
+        dayStart.setHours(0, 0, 0, 0);
+        const dayEnd = new Date(dayStart);
+        dayEnd.setDate(dayEnd.getDate() + 1);
+        const bulkParams = new URLSearchParams({
+          country: selectedCountry,
+          source: selectedSource,
+          full: 'true',
+          from: dayStart.toISOString(),
+          to: dayEnd.toISOString(),
+        });
+        const bulkRes = await fetch(`/api/iptv/epg?${bulkParams.toString()}`);
+        if (!bulkRes.ok) {
+          throw new Error(`EPG request failed: ${bulkRes.status}`);
         }
+        const bulkData = await bulkRes.json();
+        setEpgData(bulkData);
       } catch (err) {
         console.error('Failed to fetch EPG data:', err);
+        setError(err instanceof Error ? err.message : 'Unable to load EPG data');
       } finally {
         setLoading(false);
       }
     }
 
     fetchData();
-  }, [selectedCountry, selectedDate]);
+  }, [selectedCountry, selectedSource, selectedDate]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setCurrentHour(new Date().getHours()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const now = new Date();
 
@@ -80,11 +99,16 @@ export default function EPGGridPage() {
     const dayEnd = new Date(dayStart);
     dayEnd.setHours(hour + 1, 0, 0, 0);
 
-    return programs.filter(
-      (p: any) =>
-        new Date(p.start) >= dayStart &&
-        new Date(p.start) < dayEnd
-    );
+    return programs.filter((p: any) => {
+      const programStart = new Date(p.start).getTime();
+      const programEnd = new Date(p.end).getTime();
+      return (
+        Number.isFinite(programStart) &&
+        Number.isFinite(programEnd) &&
+        programStart < dayEnd.getTime() &&
+        programEnd > dayStart.getTime()
+      );
+    });
   };
 
   const navigateDay = (direction: 1 | -1) => {
@@ -123,6 +147,9 @@ export default function EPGGridPage() {
           <Badge variant="secondary" className="text-sm px-3">
             {selectedDate.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
           </Badge>
+          <Button variant="outline" size="sm" onClick={() => setSelectedDate(new Date())}>
+            Today
+          </Button>
           <Button variant="outline" size="sm" onClick={() => navigateDay(1)}>
             <ChevronRight className="h-4 w-4" />
           </Button>
@@ -140,6 +167,19 @@ export default function EPGGridPage() {
               ))}
             </SelectContent>
           </Select>
+
+          {/* Source Selector */}
+          <Select value={selectedSource} onValueChange={(v) => setSelectedSource(v as IPTVSource)}>
+            <SelectTrigger className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="iptv-org">IPTV-org</SelectItem>
+              <SelectItem value="free-tv">Free-TV/IPTV</SelectItem>
+              <SelectItem value="legal-plus">Legal Plus (Premium FTA)</SelectItem>
+              <SelectItem value="all">All Sources</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
@@ -152,6 +192,12 @@ export default function EPGGridPage() {
         )}
       </div>
 
+      {error && (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {error}. Try changing the country or selecting Today to retry.
+        </div>
+      )}
+
       {/* Grid */}
       <ScrollArea className="h-[calc(100vh-200px)] rounded-lg border">
         <div className="relative" style={{ minWidth: 1200 }}>
@@ -163,7 +209,7 @@ export default function EPGGridPage() {
             {HOURS_24.map(({ hour, label }) => {
               const isCurrentHour =
                 now.toLocaleDateString() === selectedDate.toLocaleDateString() &&
-                hour === now.getHours();
+                hour === currentHour;
               return (
                 <div
                   key={hour}
@@ -188,7 +234,12 @@ export default function EPGGridPage() {
                   key={channel.id}
                   className="flex border-b hover:bg-accent/50 cursor-pointer group"
                   onClick={() => {
-                    window.location.href = `/stream/${channel.id}`;
+                    const params = new URLSearchParams({
+                      channel: channel.id,
+                      country: selectedCountry,
+                      source: 'iptv-org',
+                    });
+                    window.location.href = `/?${params.toString()}`;
                   }}
                 >
                   {/* Channel Name */}
