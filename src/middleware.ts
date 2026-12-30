@@ -28,14 +28,6 @@ export function middleware(request: NextRequest) {
     );
   }
 
-  // Include an allow-list of API routes that need different Content-Security-Policy or CORS.
-  // For the stream proxy, we block it from embedding in any frame.
-  if (url.startsWith('/api/stream/')) {
-    const response = NextResponse.next();
-    response.headers.set('Access-Control-Allow-Origin', 'self');
-    return addSecurityHeaders(response);
-  }
-
   return addSecurityHeaders(NextResponse.next());
 }
 
