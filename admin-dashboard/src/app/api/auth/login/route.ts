@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { cookies } from "next/headers";
+import bcrypt from "bcryptjs";
 
 export async function POST(req: Request) {
     try {
@@ -27,7 +28,8 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Access denied. Admins only." }, { status: 403 });
         }
 
-        if (user.password !== password) {
+        const isValid = await bcrypt.compare(password, user.password || "");
+        if (!isValid) {
             return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
         }
 
