@@ -29,7 +29,7 @@ test.describe('DVR Schedule Deduplication', () => {
           }),
         });
       } else {
-        await route.passThrough();
+        await route.fallback();
       }
     });
 
@@ -67,7 +67,7 @@ test.describe('DVR Schedule Deduplication', () => {
           body: JSON.stringify({ error: 'Not found' }),
         });
       } else {
-        await route.passThrough();
+        await route.fallback();
       }
     });
 
@@ -79,7 +79,7 @@ test.describe('DVR Schedule Deduplication', () => {
           body: JSON.stringify({ schedules: [] }),
         });
       } else {
-        await route.passThrough();
+        await route.fallback();
       }
     });
 

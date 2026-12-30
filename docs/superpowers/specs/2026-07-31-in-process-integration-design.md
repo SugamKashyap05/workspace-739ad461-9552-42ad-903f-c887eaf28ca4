@@ -1,5 +1,7 @@
 # Design: In-Process Integration for IPTV Streaming System
 
+> **Status note (2026-12-30):** This design proposed a `/api/stream/[channelId]` proxy route. That route was removed in remediation T2 (commit `1d55389`); playback uses the existing source streams. The recorder/EPG in-process architecture remains implemented. Treat the proxy sections as historical.
+
 ## Context
 
 The IPTV streaming platform previously had three standalone background processes running outside the Next.js server — a FFmpeg recorder daemon (`mini-services/recorder-daemon.ts`), an EPG sync cron (`mini-services/epg-sync.ts`), and the Next.js web server. These have been migrated into in-process workers: recorder worker at `src/lib/recorder/worker.ts` and EPG sync worker at `src/lib/epg/daemon.ts`, both started via side effects in `server.ts`. The Next.js dev server (and production server via `server.ts`) manages both HTTP requests and background workers in a single process.
@@ -18,7 +20,7 @@ bun run dev
         ├── HTTP server (API routes + pages)
         ├── Recorder Worker (in-process, polls RecordingSchedule)
         ├── EPG Sync Worker (in-process, node-cron + on-demand)
-        └── Stream Proxy route (new /api/stream/[channelId])
+        └── (Stream Proxy removed in T2; playback uses source streams)
 ```
 
 All workers share one PrismaClient instance (the existing globalThis singleton in `src/lib/db.ts`) and the same Node.js event loop. The Next.js server lifecycle manages startup and shutdown.
@@ -29,13 +31,13 @@ All workers share one PrismaClient instance (the existing globalThis singleton i
 |-----------|------|---------|
 | Recorder Worker | `src/lib/recorder/worker.ts` (new path) | Moved from `mini-services/recorder-daemon.ts`. Exports `startRecorderWorker()` and `stopRecorderWorker()`. Adds concurrency limit (max 3 FFmpeg processes). Uses DB status directly instead of in-memory map. |
 | EPG Sync Worker | `src/lib/epg/daemon.ts` (new path) | Moved from `mini-services/epg-sync.ts`. Exports `startEpgSync()` and `stopEpgSync()`. Wraps existing node-cron + on-demand capability. |
-| Stream Proxy | `src/app/api/stream/[channelId]/route.ts` (NEW) | Server-side proxy for M3U8 manifests/segments. Fetches with source-specific headers (referer, user-agent). Returns content with correct MIME type. Optional 60s in-memory manifest cache. |
+| Stream Proxy | Removed in T2 (2026-12-30) | Was a server-side proxy for M3U8 manifests/segments; route deleted and covered by a 404 E2E. |
 | M3U Parser | `src/lib/iptv-sources/m3u-parser.ts` (NEW) | Extracted shared M3U8 parsing logic (duplicated across iptv-org.ts, free-tv.ts, legal-plus.ts). |
 | Source Name | `src/lib/iptv-sources/source-policy.ts` | Single source of truth. Remove duplicates from `index.ts` and `page.tsx`. |
 
 ## Data Flow
 
-### Playback Flow (After Stream Proxy)
+### Playback Flow (Historical — before T2 removal)
 
 ```
 User selects channel

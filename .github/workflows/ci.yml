@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [remediation/baseline, main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: file:./ci.db
+      NEXTAUTH_SECRET: ci-only-secret-not-for-production-0123456789
+      NEXTAUTH_URL: http://localhost:1919
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma db push --skip-generate
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm run build

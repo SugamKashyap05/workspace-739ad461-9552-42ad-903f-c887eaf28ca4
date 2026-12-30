@@ -18,6 +18,11 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  // Dev server must be started separately: npm run dev
-  // or use "npx playwright test --web-server=npx tsx server.ts"
+  // Playwright starts the dev server on :1919 and reuses one when already running.
+  webServer: {
+    command: 'npm run dev',
+    url: 'http://localhost:1919',
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
 });

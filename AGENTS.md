@@ -24,6 +24,15 @@ npm start
 # Lint
 npm run lint
 
+# Type-check (primary gate)
+npx tsc --noEmit
+
+# E2E smoke (starts/reuses the dev server on :1919)
+npm run test:e2e:smoke
+
+# Full E2E (uses the local db/custom.db)
+npm run test:e2e
+
 # Database: push schema changes
 npm run db:push
 
@@ -38,6 +47,18 @@ node scripts/health-probe.mjs
 ```
 
 The dev/start scripts invoke `npx tsx server.ts` which starts the integrated in-process workers (FFmpeg recorder + EPG sync) and spawns Next.js as a child process. Bun is NOT required.
+
+## Quality Gates
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm run build
+npm run test:e2e:smoke   # 2 smoke specs; starts/reuses the dev server on :1919
+npm run test:e2e         # full suite; uses the local db/custom.db
+```
+
+Playwright starts the dev server and reuses one when already running (`playwright.config.ts` `webServer`). CI (`.github/workflows/ci.yml`) runs lint/tsc/build; E2E runs locally against the seeded `db/custom.db` (smoke or full).
 
 ## Architecture
 
@@ -74,9 +95,14 @@ src/
 │   ├── db.ts               # PrismaClient singleton (globalThis cache)
 │   ├── auth.ts             # NextAuth config (Google + Credentials providers)
 │   ├── config.ts           # SystemConfig loader (maintenance_mode, registration_enabled, etc.)
-│   ├── epg.ts              # EPG XMLTV fetch/parse/cache (iptv-org EPG feeds)
+│   ├── epg/
+│   │   ├── daemon.ts              # EPG sync worker (node-cron + on-demand)
+│   │   └── channel-matching.ts    # EPG showId/series matching
 │   ├── utils.ts            # cn() clsx+twMerge helper
 │   ├── validations.ts      # Zod schemas for channels, favorites, history, feedback
+│   ├── recorder/
+│   │   ├── worker.ts         # FFmpeg recorder worker, retention, 50GB cap
+│   │   └── orphan-sweep.ts   # Remove segments from failed/cancelled schedules
 │   ├── reliability.ts      # Reliability score calculation + thresholds
 │   ├── rate-limit.ts       # In-memory rate limiter for reliability reports
 │   ├── logger.ts           # console interceptor that writes logs to DB (SystemLog)
@@ -87,7 +113,6 @@ src/
 │   │   ├── iptv-org.ts     # iptv-org playlist source
 │   │   ├── free-tv.ts      # free-tv playlist source
 │   │   ├── legal-plus.ts   # Legal Plus (premium FTA) source
-│   │   ├── world-iptv.ts   # Legacy World-IPTV source
 │   │   ├── deduplicator.ts # Channel deduplication logic
 │   │   ├── source-policy.ts # Active/selectable source enums and helpers
 │   │   └── types.ts        # IPTVSource, ExtendedChannel types
@@ -115,6 +140,9 @@ All API routes live under `src/app/api/`:
 | `api/reliability` | Report broken channels + get reliability scores |
 | `api/feedback` | Channel issue feedback |
 | `api/dvr/schedule` | Create recording schedules (auth required) |
+| `api/dvr/schedules/[id]` | Cancel/delete a schedule (auth required) |
+| `api/dvr/recording-status` | Active schedules + storage stats (auth required) |
+| `api/system/worker-health` | Worker/DVR/EPG/storage metrics (auth required) |
 | `api/dvr/playback/[id]` | Stream recorded media |
 | `api/trending` | Trending channels data |
 | `api/catalog/items` | Free content catalog items with filters |
@@ -122,6 +150,8 @@ All API routes live under `src/app/api/`:
 | `api/system/public-config` | Public system config (quality, etc.) |
 | `api/internal/health-probe` | Authorized health check endpoint |
 | `api/auth/[...nextauth]` | NextAuth handler |
+
+> `api/stream/[channelId]` was removed in remediation T2 (2026-12-30); it returns 404. Playback uses the existing source streams.
 
 ### Database (SQLite via Prisma)
 
@@ -157,8 +187,9 @@ RECORDING_RETENTION_DAYS="14"
 
 ## Important Notes
 
-- The `db/custom.db` SQLite file is modified locally and tracked in git — be careful with schema pushes.
+- The `db/custom.db` SQLite file is local-only and gitignored (`db/`); it is not tracked. `prisma/dev.db` is ignored by `*.db` and is not tracked. Keep `data/` on persistent storage.
 - The `HEALTH_PROBE_SECRET` env var must be set (≥32 chars) for the health probe endpoint to work.
 - The `scripts/health-probe.mjs` script requires `HEALTH_PROBE_SECRET` to be set.
+- `scripts/orphan-sweep.ts` dry-runs by default; `--apply` deletes segment files from failed/cancelled schedules with no final media. The recorder worker runs it in `cleanupOldRecordings` every hour.
 - `next.config.ts` uses `@ducanh2912/next-pwa` for PWA support (disabled in dev).
 - ESLint has many rules disabled to reduce noise; the project relies on TypeScript's type checking as the primary quality gate.

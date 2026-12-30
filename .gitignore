@@ -53,3 +53,6 @@ server.log
 /skills/db/
 *.db
 db/
+/data/
+test-results/
+playwright-report/

@@ -1,5 +1,7 @@
 # In-Process Integration Implementation Plan
 
+> **Status note (2026-12-30):** The `/api/stream/[channelId]` proxy proposed in this plan was removed in remediation T2 (commit `1d55389`); playback uses the existing source streams. The recorder/EPG in-process architecture remains implemented. Treat the proxy sections as historical.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** All streaming workers (FFmpeg recorder, EPG sync) start with `bun run dev` in a single Next.js process. Bugs fixed, security hardened, duplicated code extracted, `page.tsx` broken up, dead code removed.
