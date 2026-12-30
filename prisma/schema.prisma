@@ -188,6 +188,20 @@ model SystemLog {
   source    String // "main" | "admin"
 }
 
+model EpgChannel {
+  id             String   @id @default(cuid())
+  provider       String   @default("xmltv")
+  externalId     String
+  displayName    String
+  normalizedName String
+  icon           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([provider, externalId])
+  @@index([normalizedName])
+}
+
 model EpgProgram {
   id                 String              @id @default(cuid())
   channelId          String
@@ -197,11 +211,16 @@ model EpgProgram {
   title              String
   description        String?
   rating             String?
+  icon               String?
+  genre              String?
+  lang               String?
   start              DateTime
   end                DateTime
   createdAt          DateTime            @default(now())
 
+  @@unique([channelId, start, end])
   @@index([channelId, start, end])
+  @@index([showId])
 }
 
 model RecordingSchedule {
@@ -221,6 +240,9 @@ model RecordingSchedule {
 
   user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   recordedMedia RecordedMedia[]
+
+  @@index([userId, status])
+  @@index([status, start])
 }
 
 model RecordedMedia {
@@ -242,6 +264,9 @@ model RecordedMedia {
   updatedAt   DateTime           @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
 }
 
 model WatchlistItem {

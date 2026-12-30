@@ -98,7 +98,16 @@ export async function GET(request: Request) {
       include: { recordedMedia: true },
     });
 
-    return NextResponse.json({ schedules });
+    // Serialize BigInt fields (like fileSize) to numbers for JSON compatibility
+    const serializedSchedules = schedules.map(schedule => ({
+      ...schedule,
+      recordedMedia: schedule.recordedMedia.map(media => ({
+        ...media,
+        fileSize: media.fileSize ? Number(media.fileSize) : null,
+      })),
+    }));
+
+    return NextResponse.json({ schedules: serializedSchedules });
   } catch (error) {
     console.error('Error fetching recording schedules:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import fs from 'fs';
 import path from 'path';
+import { Readable } from 'stream';
 
 function getContentType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -33,13 +34,20 @@ export async function GET(
     const resolvedParams = await params;
     const mediaId = resolvedParams.id;
 
-    // Secure path resolution: look up by ID only
+    // Look up by ID only
     const media = await db.recordedMedia.findUnique({
       where: { id: mediaId }
     });
 
-    if (!media || media.userId !== session.user.id) {
-      return new NextResponse('Not Found or Unauthorized', { status: 404 });
+    if (!media) {
+      console.error(`[Playback API] Media ${mediaId} not found in database`);
+      return new NextResponse('Not Found', { status: 404 });
+    }
+
+    if (media.userId !== session.user.id) {
+      console.error(`[Playback API] Media ${mediaId} belongs to user ${media.userId}, but session is for ${session.user.id}`);
+      // For debugging, we might want to allow this if the user is an admin, but for now let's keep it strict
+      return new NextResponse('Unauthorized', { status: 401 });
     }
 
     if (media.status !== 'completed') {
@@ -57,34 +65,44 @@ export async function GET(
     const range = request.headers.get('range');
 
     if (range) {
-      // Extract the first range only (ignore multi-range requests which are unsupported).
-      const match = range.replace(/bytes=/, '').split(',')[0]?.split('-');
-      if (!match || match.length < 2) {
-        return new NextResponse('Invalid Range', { status: 400 });
+      const parts = range.replace(/bytes=/, "").split("-");
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      
+      if (start >= fileSize) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${fileSize}` }
+        });
       }
-      const start = Math.max(0, parseInt(match[0], 10) || 0);
-      const end = Math.min(fileSize - 1, parseInt(match[1], 10) || fileSize - 1);
-      if (start > end || start >= fileSize) {
-        return new NextResponse('Requested Range Not Satisfiable', { status: 416 });
-      }
-      const chunksize = end - start + 1;
+
+      const chunksize = (end - start) + 1;
       const file = fs.createReadStream(filePath, { start, end });
       
-      const head = {
-        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': chunksize,
-        'Content-Type': getContentType(filePath),
-      };
+      // Using Readable.toWeb and explicit casting to any to satisfy Next.js types
+      const stream = Readable.toWeb(file) as any;
 
-      return new NextResponse(file as any, { status: 206, headers: head as any });
+      return new NextResponse(stream, {
+        status: 206,
+        headers: {
+          'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': chunksize.toString(),
+          'Content-Type': getContentType(filePath),
+        },
+      });
     } else {
-      const head = {
-        'Content-Length': fileSize,
-        'Content-Type': getContentType(filePath),
-      };
       const file = fs.createReadStream(filePath);
-      return new NextResponse(file as any, { status: 200, headers: head as any });
+      const stream = Readable.toWeb(file) as any;
+
+      return new NextResponse(stream, {
+        status: 200,
+        headers: {
+          'Content-Length': fileSize.toString(),
+          'Content-Type': getContentType(filePath),
+          'Accept-Ranges': 'bytes',
+        },
+      });
     }
   } catch (error) {
     console.error('Error in playback route:', error);

@@ -62,6 +62,33 @@ export async function ensureSeriesSchedules(): Promise<number> {
 }
 
 /**
+ * Finds upcoming episodes for a specific active series recording
+ * and ensures RecordingSchedule records exist for each.
+ */
+export async function ensureSeriesSchedulesForSeries(seriesId: string): Promise<number> {
+  const series = await db.seriesRecording.findUnique({
+    where: { id: seriesId },
+  });
+
+  if (!series || series.status !== 'active') {
+    return 0;
+  }
+
+  const channelUrl = await resolveChannelUrl(series.channelId);
+
+  const { schedules } = await createSeriesSchedules(
+    series.userId,
+    series.channelId,
+    channelUrl,
+    series.showId,
+    series.maxEpisodes,
+    'prioritize_recording',
+  );
+
+  return schedules.length;
+}
+
+/**
  * Pauses or cancels a series recording.
  */
 export async function updateSeriesRecordingStatus(
@@ -69,6 +96,18 @@ export async function updateSeriesRecordingStatus(
   userId: string,
   status: 'active' | 'paused' | 'completed' | 'cancelled',
 ) {
+  const series = await db.seriesRecording.findUnique({
+    where: { id: seriesRecordingId },
+  });
+
+  if (!series) {
+    throw new Error('Series recording not found');
+  }
+
+  if (series.userId !== userId) {
+    throw new Error('Forbidden');
+  }
+
   return db.seriesRecording.update({
     where: { id: seriesRecordingId },
     data: { status },

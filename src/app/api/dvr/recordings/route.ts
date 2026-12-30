@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -13,9 +13,16 @@ export async function GET(request: Request) {
     const recordings = await db.recordedMedia.findMany({
       where: { userId: session.user.id },
       orderBy: { createdAt: 'desc' },
+      include: { schedule: true },
     });
 
-    return NextResponse.json(recordings);
+    const serialized = recordings.map((r) => ({
+      ...r,
+      channelUrl: r.schedule?.channelUrl || '',
+      fileSize: r.fileSize !== null && r.fileSize !== undefined ? Number(r.fileSize) : null,
+    }));
+
+    return NextResponse.json(serialized);
   } catch (error) {
     console.error('Error fetching recordings:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -23,16 +30,21 @@ export async function GET(request: Request) {
 }
 
 export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+  request: NextRequest,
+): Promise<NextResponse> {
   try {
     const session = await getServerSession(authOptions);
     if (!session || !session.user?.id) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { id } = await params;
+    // This route (api/dvr/recordings) is not a dynamic segment; specific
+    // recording deletion is served by api/dvr/recordings/[id]/route.ts. Accept
+    // the id via query string for callers that target the parent route.
+    const id = new URL(request.url).searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'Recording ID is required' }, { status: 400 });
+    }
 
     const recording = await db.recordedMedia.findUnique({
       where: { id },

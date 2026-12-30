@@ -6,15 +6,23 @@ import { ensureSeriesSchedules } from '@/lib/series-recording';
 import { getSystemConfig } from '@/lib/config';
 import { validateStreamUrl } from '@/lib/validate-url';
 import { RecordingSchedule } from '@prisma/client';
+import { IPTVSource } from '@/lib/iptv-sources/types';
 
 const RECORDINGS_DIR = path.join(process.cwd(), 'data', 'recordings');
 const SEGMENTS_DIR = path.join(process.cwd(), 'data', 'recordings', 'segments');
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
+const DISK_SPACE_THRESHOLD_MB = 1024; // 1GB minimum free space
+const MAX_STORAGE_GB = 50; // Max total storage for recordings
 const activeProcesses = new Map<string, ChildProcess>();
 const activeRecordingChannelIds = new Set<string>();
 const activeChannelProcesses = new Map<string, ChildProcess>(); // channelId -> process
 const inFlightSchedules = new Set<string>();
+// Schedules whose FFmpeg process is in the remux phase. checkSchedules skips
+// end-time kills for these so a just-finished download can be finalized into MP4
+// instead of being SIGINT'd mid-remux (which on Windows yields code=null and a
+// transient-failure retry loop that eventually marks the recording 'failed').
+const remuxingSchedules = new Set<string>();
 
 if (!fs.existsSync(RECORDINGS_DIR)) {
   fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
@@ -155,33 +163,134 @@ async function resolveChannelUrlFallback(channelId: string): Promise<string> {
   return '';
 }
 
-async function probeStream(channelUrl: string, timeoutMs: number = 5000): Promise<boolean> {
+async function refreshChannelUrl(channelId: string, channelName?: string, knownBrokenUrl?: string): Promise<string> {
+  console.log(`[Recorder Worker] Attempting to refresh URL for channel ${channelId} (${channelName || 'unknown name'})`);
+  
+  try {
+    // Dynamic import to avoid circular dependencies
+    const { fetchChannels } = await import('@/lib/iptv-sources');
+    
+    // Fetch from all sources to find alternatives if primary is broken
+    const playlist = await fetchChannels('all');
+    
+    // 1. Try exact ID match
+    const exactMatch = playlist.channels.find(ch => ch.id === channelId);
+    if (exactMatch && exactMatch.url !== knownBrokenUrl) {
+      console.log(`[Recorder Worker] Found exact match for ${channelId} with a NEW URL.`);
+      return exactMatch.url;
+    }
+    
+    // 2. Try alternatives of the exact match
+    if (exactMatch?.alternatives) {
+      console.log(`[Recorder Worker] Searching ${exactMatch.alternatives.length} alternatives for ${channelId}`);
+      for (const alt of exactMatch.alternatives) {
+        if (alt.url && alt.url !== knownBrokenUrl) {
+          console.log(`[Recorder Worker] Found working alternative from ${alt.source}: ${alt.url}`);
+          return alt.url;
+        }
+      }
+    }
+    
+    // 3. Try tvgId match
+    // For iptv-org, channelId is "iptv-org-<tvgId>"
+    // For others it might be similar. Let's try to extract the part after the first hyphen(s)
+    let tvgId: string | null = null;
+    const knownSources = ['iptv-org', 'free-tv', 'legal-plus'];
+    for (const s of knownSources) {
+      if (channelId.startsWith(`${s}-`)) {
+        tvgId = channelId.substring(s.length + 1);
+        break;
+      }
+    }
+    
+    if (tvgId) {
+      console.log(`[Recorder Worker] Searching matches for tvgId: "${tvgId}"`);
+      const tvgMatch = playlist.channels.find(ch => ch.tvgId === tvgId && ch.url !== knownBrokenUrl);
+      if (tvgMatch) {
+        console.log(`[Recorder Worker] Found tvgId match: ${tvgMatch.name} (${tvgMatch.id}) -> ${tvgMatch.url}`);
+        return tvgMatch.url;
+      }
+    }
+    
+    // 4. Try fuzzy name match if name is provided
+    if (channelName) {
+      const cleanInput = (name: string) => name
+        .replace(/\(1080p\)/gi, '')
+        .replace(/\(720p\)/gi, '')
+        .replace(/\(Live Recording\)/gi, '')
+        .replace(/\(Test Fix\)/gi, '')
+        .replace(/\([^)]*\)/g, '') // Remove all parentheses content
+        .trim()
+        .toLowerCase();
+        
+      const cleanName = cleanInput(channelName);
+      console.log(`[Recorder Worker] Searching fuzzy name match for: "${cleanName}"`);
+      
+      const fuzzyMatch = playlist.channels.find(ch => {
+        const chName = cleanInput(ch.name);
+        return (chName === cleanName || chName.includes(cleanName) || cleanName.includes(chName)) && ch.url !== knownBrokenUrl;
+      });
+      
+      if (fuzzyMatch) {
+        console.log(`[Recorder Worker] Found fuzzy match: ${fuzzyMatch.name} (${fuzzyMatch.id}) -> ${fuzzyMatch.url}`);
+        return fuzzyMatch.url;
+      }
+    }
+  } catch (err) {
+    console.error(`[Recorder Worker] Error refreshing channel URL:`, err);
+  }
+  
+  return '';
+}
+
+async function probeStream(channelUrl: string, timeoutMs: number = 15_000): Promise<boolean> {
+  const tmpFile = path.join(SEGMENTS_DIR, `probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
+  const stderrFile = fs.createWriteStream(tmpFile);
+
   return new Promise((resolve) => {
-    const probe = spawn('ffmpeg', [
+    const args = [
       '-y',
       '-timeout', String(timeoutMs * 1000),
-      '-i', channelUrl,
-      '-f', 'null',
-      '-'
-    ]);
+    ];
 
-    let stderr = '';
-    probe.stderr.on('data', (d) => { stderr += d.toString(); });
+    if (channelUrl.startsWith('rtsp://')) {
+      args.push('-rtsp_transport', 'tcp');
+    }
+
+    args.push('-i', channelUrl, '-t', '3', '-f', 'null', '-');
+
+    const probe = spawn('ffmpeg', args);
+
+    probe.stderr.pipe(stderrFile);
 
     const timer = setTimeout(() => {
       probe.kill('SIGTERM');
-      resolve(false);
+      // Do NOT resolve here — let the 'close' handler read stderr from the temp file
+      // so buffered data is not lost (especially on Windows where pipe buffers are dropped on force-kill).
     }, timeoutMs + 1000);
 
-    probe.on('close', (code) => {
+    probe.on('close', async (code) => {
       clearTimeout(timer);
-      const hasStreamInfo = stderr.includes('Duration:') || stderr.includes('Stream:');
-      const hasNoInputError = !stderr.includes('Invalid data found when processing input');
-      resolve(hasStreamInfo && hasNoInputError);
+      stderrFile.end();
+      // Allow a brief moment for the write stream to flush to disk.
+      await new Promise((r) => setTimeout(r, 50));
+      try {
+        const stderr = await fs.promises.readFile(tmpFile, 'utf-8');
+        fs.promises.unlink(tmpFile).catch(() => { /* ignore cleanup errors */ });
+        const hasStreamInfo = stderr.includes('Duration:') || stderr.includes('Stream #');
+        const hasNoInputError = !stderr.includes('Invalid data found when processing input');
+        const success = hasStreamInfo && hasNoInputError;
+        resolve(success);
+      } catch {
+        fs.promises.unlink(tmpFile).catch(() => { /* ignore cleanup errors */ });
+        resolve(false);
+      }
     });
 
     probe.on('error', () => {
       clearTimeout(timer);
+      stderrFile.end();
+      fs.promises.unlink(tmpFile).catch(() => { /* ignore cleanup errors */ });
       resolve(false);
     });
   });
@@ -201,7 +310,17 @@ interface FfmpegPhaseResult {
   stderr: string;
 }
 
-function runFfmpegPhase(scheduleId: string, channelId: string, args: string[], label: string): Promise<FfmpegPhaseResult> {
+interface FfmpegPhaseOpts {
+  // For the download phase: if the FFmpeg process is terminated by a signal
+  // (exit code null) at/after this timestamp, treat it as a graceful end-of-window
+  // stop rather than a failure. This handles the case where a live stream can't be
+  // sought back so `-t` overshoots the scheduled end and checkSchedules has to trim
+  // it with SIGINT — which on Windows yields code null (a transient failure → retry
+  // → 'failed' otherwise).
+  treatKillAfter?: number;
+}
+
+function runFfmpegPhase(scheduleId: string, channelId: string, args: string[], label: string, opts?: FfmpegPhaseOpts): Promise<FfmpegPhaseResult> {
   return new Promise((resolve) => {
     const child = spawn('ffmpeg', args);
     let stderr = '';
@@ -237,9 +356,37 @@ function runFfmpegPhase(scheduleId: string, channelId: string, args: string[], l
       if (code !== 0 && code !== 255) {
         console.error(`[Recorder Worker] ${label} FFmpeg exited with code ${code}`);
       }
-      resolve({ success: code === 0 || code === 255, exitCode: code, stderr });
+      const killedAfterEnd =
+        code === null && opts?.treatKillAfter !== undefined && Date.now() >= opts.treatKillAfter;
+      resolve({ success: code === 0 || code === 255 || killedAfterEnd, exitCode: code, stderr });
     });
   });
+}
+
+async function getFreeSpaceMB(dir: string): Promise<number> {
+  return new Promise((resolve) => {
+    // Windows: Get free space in MB for the drive containing the directory
+    const ps = spawn('powershell', ['-Command', `(Get-PSDrive -Name $((Resolve-Path '${dir}').Drive.Name)).Free / 1MB`]);
+    let output = '';
+    ps.stdout.on('data', (data) => output += data.toString());
+    ps.on('close', () => {
+      const mb = parseFloat(output.trim());
+      resolve(isNaN(mb) ? 999999 : mb);
+    });
+    ps.on('error', () => resolve(999999));
+  });
+}
+
+async function getTotalRecordingsSizeMB(): Promise<number> {
+  let total = 0;
+  try {
+    const files = fs.readdirSync(RECORDINGS_DIR);
+    for (const file of files) {
+      const stats = fs.statSync(path.join(RECORDINGS_DIR, file));
+      if (stats.isFile()) total += stats.size;
+    }
+  } catch {}
+  return total / (1024 * 1024);
 }
 
 async function startRecording(schedule: RecordingSchedule) {
@@ -250,6 +397,18 @@ async function startRecording(schedule: RecordingSchedule) {
     console.log(`[Recorder Worker] Schedule ${schedule.id} is already in-flight or active — skipping.`);
     return;
   }
+
+  // Disk space check
+  const freeSpace = await getFreeSpaceMB(RECORDINGS_DIR);
+  if (freeSpace < DISK_SPACE_THRESHOLD_MB) {
+    console.error(`[Recorder Worker] Insufficient disk space (${freeSpace.toFixed(2)}MB free). Marking schedule ${schedule.id} as failed.`);
+    await db.recordingSchedule.update({
+      where: { id: schedule.id },
+      data: { status: 'failed', updatedAt: new Date() },
+    });
+    return;
+  }
+
   inFlightSchedules.add(schedule.id);
 
   // Re-check schedule status before creating any RecordedMedia record.
@@ -306,7 +465,30 @@ async function startRecording(schedule: RecordingSchedule) {
   }
 
   console.log(`[Recorder Worker] Probing stream for schedule ${schedule.id}...`);
-  const probeResult = await probeStream(channelUrl);
+  let probeResult = await probeStream(channelUrl);
+  
+  if (!probeResult) {
+    console.warn(`[Recorder Worker] Initial stream probe failed for schedule ${schedule.id} — attempting URL refresh.`);
+    // Pass schedule.title as a hint for fuzzy matching and channelUrl as a known broken URL
+    const refreshedUrl = await refreshChannelUrl(schedule.channelId, schedule.title, channelUrl);
+    
+    if (refreshedUrl && refreshedUrl !== channelUrl) {
+      channelUrl = refreshedUrl;
+      console.log(`[Recorder Worker] Probing refreshed URL for schedule ${schedule.id}...`);
+      probeResult = await probeStream(channelUrl);
+      
+      if (probeResult) {
+        // Update the schedule record with the new working URL for future reference
+        await db.recordingSchedule.update({
+          where: { id: schedule.id },
+          data: { channelUrl, updatedAt: new Date() },
+        }).catch(err => console.error(`[Recorder Worker] Failed to update schedule URL:`, err));
+      }
+    } else if (refreshedUrl === channelUrl) {
+      console.log(`[Recorder Worker] Refresh returned the same URL, no point in re-probing.`);
+    }
+  }
+
   if (!probeResult) {
     console.warn(`[Recorder Worker] Stream probe failed for schedule ${schedule.id} — marking as failed.`);
     inFlightSchedules.delete(schedule.id);
@@ -327,6 +509,19 @@ async function startRecording(schedule: RecordingSchedule) {
     console.log(`[Recorder Worker] Schedule ${schedule.id}: seeking back ${seekBackSec}s to scheduled start time.`);
   }
 
+  // Self-limit the download phase to the full scheduled window so FFmpeg exits
+  // cleanly (code 0) on its own at the scheduled end instead of relying on
+  // checkSchedules SIGINT-killing the process. On Windows a SIGINT kill yields
+  // exit code null, which is treated as a transient failure → retry → 'failed',
+  // so every recording that runs to its end time was being marked failed.
+  // If the stream can't be sought back, -t overshoots the end slightly; the
+  // end-time trim in checkSchedules then stops it and the close handler treats a
+  // kill after schedule.end as a graceful stop (see runFfmpegPhase opts).
+  const remainingSec = Math.max(
+    1,
+    Math.floor((new Date(schedule.end).getTime() - new Date(schedule.start).getTime()) / 1000),
+  );
+
   const channelName = sanitizeFilename(schedule.channelId || 'unknown');
   const programTitle = sanitizeFilename(schedule.title || 'unknown');
   const startISO = new Date(schedule.start).toISOString().replace(/[:.]/g, '-').substring(0, 19);
@@ -339,7 +534,11 @@ async function startRecording(schedule: RecordingSchedule) {
   let lastExitCode: number | null = null;
   let lastStderr = '';
 
-  const firstFilePath = path.join(RECORDINGS_DIR, `${channelName}-${programTitle}-${startISO}.mp4`);
+  const absoluteRecordingsDir = path.resolve(RECORDINGS_DIR);
+  if (!fs.existsSync(absoluteRecordingsDir)) {
+    fs.mkdirSync(absoluteRecordingsDir, { recursive: true });
+  }
+  const firstFilePath = path.join(absoluteRecordingsDir, `${channelName}-${programTitle}-${startISO}.mp4`);
 
   const media = await db.recordedMedia.create({
     data: {
@@ -355,10 +554,29 @@ async function startRecording(schedule: RecordingSchedule) {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const attemptNum = attempt + 1;
 
+    // Abort if the schedule was cancelled/failed while we were running or waiting
+    // (e.g. the user pressed Stop). cancelRecording() kills the process and flips
+    // the schedule to 'cancelled' in the DB, but this async loop keeps going — this
+    // check stops the retry cycle so a cancelled recording doesn't keep spawning
+    // FFmpeg and later un-cancel itself by flipping the records back to 'completed'.
+    const latestSchedule = await db.recordingSchedule.findUnique({
+      where: { id: schedule.id },
+      select: { status: true },
+    });
+    if (!latestSchedule || latestSchedule.status !== 'active') {
+      console.log(`[Recorder Worker] Schedule ${schedule.id} is no longer active ('${latestSchedule?.status}') — aborting recording.`);
+      inFlightSchedules.delete(schedule.id);
+      return;
+    }
+
     // Fresh temp file names for each attempt to avoid conflicts.
-    const attemptSegmentsFile = path.join(SEGMENTS_DIR, `${schedule.id}-${attempt}-segments.ts`);
+    const absoluteSegmentsDir = path.resolve(SEGMENTS_DIR);
+    if (!fs.existsSync(absoluteSegmentsDir)) {
+      fs.mkdirSync(absoluteSegmentsDir, { recursive: true });
+    }
+    const attemptSegmentsFile = path.join(absoluteSegmentsDir, `${schedule.id}-${attempt}-segments.ts`);
     const attemptFileName = `${channelName}-${programTitle}-${startISO}${attempt > 0 ? `-retry${attempt}` : ''}.mp4`;
-    const attemptFilePath = path.join(RECORDINGS_DIR, attemptFileName);
+    const attemptFilePath = path.join(absoluteRecordingsDir, attemptFileName);
 
     if (attempt > 0) {
       const delayMs = RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
@@ -390,6 +608,7 @@ async function startRecording(schedule: RecordingSchedule) {
       '-reconnect', '1',
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '5',
+      '-rw_timeout', '15000000',
     ];
 
     if (seekBackSec > 0) {
@@ -398,14 +617,32 @@ async function startRecording(schedule: RecordingSchedule) {
 
     downloadArgs.push(
       '-i', channelUrl,
-      '-c', 'copy',
+      '-t', String(remainingSec),
+      '-c:v', 'copy',
+      '-c:a', 'aac',
+      '-bsf:a', 'aac_adtstoasc',
       '-f', 'mpegts',
       attemptSegmentsFile,
     );
 
     console.log(`[Recorder Worker] Download FFmpeg command: ffmpeg ${downloadArgs.join(' ')}`);
 
-    const downloadResult = await runFfmpegPhase(schedule.id, schedule.channelId, downloadArgs, 'Download');
+    // Re-check right before spawning — a cancel can land during the retry backoff
+    // sleep above. There are no awaits between this check and the spawn, so it is
+    // atomic against cancelRecording flipping the schedule to 'cancelled'.
+    const preSpawnCheck = await db.recordingSchedule.findUnique({
+      where: { id: schedule.id },
+      select: { status: true },
+    });
+    if (!preSpawnCheck || preSpawnCheck.status !== 'active') {
+      console.log(`[Recorder Worker] Schedule ${schedule.id} was cancelled before spawn ('${preSpawnCheck?.status}') — aborting.`);
+      inFlightSchedules.delete(schedule.id);
+      return;
+    }
+
+    const downloadResult = await runFfmpegPhase(schedule.id, schedule.channelId, downloadArgs, 'Download', {
+      treatKillAfter: new Date(schedule.end).getTime(),
+    });
 
     if (!downloadResult.success) {
       lastExitCode = downloadResult.exitCode;
@@ -488,7 +725,31 @@ async function startRecording(schedule: RecordingSchedule) {
 
     console.log(`[Recorder Worker] Remux FFmpeg command: ffmpeg ${remuxArgs.join(' ')}`);
 
-    const remuxResult = await runFfmpegPhase(schedule.id, schedule.channelId, remuxArgs, 'Remux');
+    // Double-check the schedule is still active before remuxing — a cancel can land
+    // in the gap between the download closing and this spawn, and we must not
+    // resurrect a cancelled recording by writing a completed MP4 for it.
+    const stillActive = await db.recordingSchedule.findUnique({
+      where: { id: schedule.id },
+      select: { status: true },
+    });
+    if (!stillActive || stillActive.status !== 'active') {
+      console.log(`[Recorder Worker] Schedule ${schedule.id} was cancelled during download — not remuxing.`);
+      if (fs.existsSync(attemptSegmentsFile)) {
+        try { fs.unlinkSync(attemptSegmentsFile); } catch { /* ignore */ }
+      }
+      inFlightSchedules.delete(schedule.id);
+      return;
+    }
+
+    // Register the remux phase so checkSchedules won't SIGINT it at the scheduled
+    // end time (the download has already self-terminated, remux needs to finish).
+    let remuxResult: FfmpegPhaseResult;
+    remuxingSchedules.add(schedule.id);
+    try {
+      remuxResult = await runFfmpegPhase(schedule.id, schedule.channelId, remuxArgs, 'Remux');
+    } finally {
+      remuxingSchedules.delete(schedule.id);
+    }
 
     // Always try to clean up temp segments file after remux (regardless of outcome).
     if (fs.existsSync(attemptSegmentsFile)) {
@@ -635,6 +896,14 @@ async function checkSchedules() {
   }
 
   for (const job of activeJobs) {
+    // The download phase self-terminates at the scheduled end (via -t); if a
+    // schedule is remuxing, let it finish instead of killing the process — an
+    // end-time SIGINT here would abort a finalizing MP4 and mark it failed.
+    if (remuxingSchedules.has(job.id)) {
+      console.log(`[Recorder Worker] Job ${job.id} is remuxing — letting it finish.`);
+      continue;
+    }
+
     const proc = activeProcesses.get(job.id);
     if (proc) {
       // Clean up activeChannelProcesses for the process being stopped
@@ -651,24 +920,50 @@ async function checkSchedules() {
       console.log(`[Recorder Worker] Job ${job.id} is active in DB but no local process found (might have finished).`);
     }
   }
+
+  // Reconcile schedules that were cancelled from another process (e.g. the
+  // Next.js child process API route). The process-local activeProcesses Map only
+  // exists in this parent server.ts process, so a cancel triggered from the child
+  // leaves the FFmpeg process running. Kill any local process still attached to a
+  // cancelled schedule so the stream stops within the next check cycle.
+  const cancelledSchedules = await db.recordingSchedule.findMany({
+    where: { status: 'cancelled' },
+  });
+  for (const sched of cancelledSchedules) {
+    const proc = activeProcesses.get(sched.id);
+    if (proc) {
+      console.log(`[Recorder Worker] Killing orphaned FFmpeg for cancelled schedule ${sched.id}`);
+      proc.kill('SIGTERM');
+      activeProcesses.delete(sched.id);
+      for (const [channelId, channelProc] of activeChannelProcesses) {
+        if (channelProc === proc) {
+          activeChannelProcesses.delete(channelId);
+          break;
+        }
+      }
+    }
+  }
 }
 
 export async function cancelRecording(scheduleId: string): Promise<boolean> {
   const proc = activeProcesses.get(scheduleId);
   const inFlight = inFlightSchedules.has(scheduleId);
 
-  if (!proc && !inFlight) {
-    return false;
-  }
-
-  console.log(`[Recorder Worker] Cancelling recording for schedule ${scheduleId}`);
-
+  // Always attempt file + DB cleanup even when called from a process that does
+  // not own the FFmpeg process (e.g. Next.js child process vs server.ts parent).
+  // The FFmpeg kill is a no-op here if we don't hold the process; the parent
+  // worker's checkSchedules() reconciles orphaned processes for cancelled schedules.
   const killedProc = proc;
+  let killed = false;
+
   try {
     killedProc?.kill('SIGTERM');
+    killed = !!killedProc;
   } catch (err) {
     console.error(`[Recorder Worker] Error killing process for ${scheduleId}:`, err);
   }
+
+  console.log(`[Recorder Worker] Cancelling recording for schedule ${scheduleId}`);
 
   // Clean up activeChannelProcesses for the killed process
   if (killedProc) {
@@ -682,6 +977,7 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
 
   activeProcesses.delete(scheduleId);
   inFlightSchedules.delete(scheduleId);
+  remuxingSchedules.delete(scheduleId);
 
   // Fetch media records for partial file cleanup.
   // activeRecordingChannelIds cleanup is now handled by runFfmpegPhase() close/error handlers.
@@ -715,7 +1011,7 @@ export async function cancelRecording(scheduleId: string): Promise<boolean> {
     data: { status: 'cancelled', updatedAt: new Date() },
   });
 
-  return true;
+  return killed;
 }
 
 let recorderInterval: ReturnType<typeof setInterval> | null = null;
@@ -777,6 +1073,7 @@ export function startRecorderWorker(): () => void {
     }
     activeProcesses.clear();
     activeChannelProcesses.clear();
+    remuxingSchedules.clear();
     console.log('[Recorder Worker] Stopped.');
   };
 }
@@ -786,6 +1083,7 @@ async function cleanupOldRecordings(): Promise<void> {
   const retentionDays = config?.retentionDays ?? parseInt(process.env.RECORDING_RETENTION_DAYS || '14', 10);
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
+  // 1. Age-based cleanup
   const oldRecords = await db.recordedMedia.findMany({
     where: {
       status: 'completed',
@@ -811,26 +1109,63 @@ async function cleanupOldRecordings(): Promise<void> {
     });
   }
 
-  console.log(`[Recorder Worker] Cleanup: expired ${oldRecords.length} recordings older than ${retentionDays} days.`);
+  // 2. Space-based cleanup: if total size exceeds limit, delete oldest recordings
+  let totalSizeMB = await getTotalRecordingsSizeMB();
+  const maxStorageMB = MAX_STORAGE_GB * 1024;
+
+  if (totalSizeMB > maxStorageMB) {
+    console.log(`[Recorder Worker] Storage limit reached (${totalSizeMB.toFixed(2)}MB / ${maxStorageMB}MB). Purging oldest recordings...`);
+    const allMedia = await db.recordedMedia.findMany({
+      where: { status: { in: ['completed', 'failed', 'interrupted'] } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    for (const media of allMedia) {
+      if (totalSizeMB <= maxStorageMB * 0.8) break; // Purge until 80% full
+
+      if (media.filePath && fs.existsSync(media.filePath)) {
+        try {
+          const stats = fs.statSync(media.filePath);
+          fs.unlinkSync(media.filePath);
+          totalSizeMB -= (stats.size / (1024 * 1024));
+          console.log(`[Recorder Worker] Purged old recording for space: ${media.filePath}`);
+        } catch {}
+      }
+      await db.recordedMedia.update({
+        where: { id: media.id },
+        data: { status: 'expired' },
+      });
+    }
+  }
+
+  console.log(`[Recorder Worker] Cleanup finished. Current storage: ${totalSizeMB.toFixed(2)}MB.`);
+  await db.systemLog.create({
+    data: {
+      level: 'info',
+      message: `DVR Cleanup Finished. Storage: ${totalSizeMB.toFixed(2)}MB. Expired ${oldRecords.length} records.`,
+      source: 'main',
+      timestamp: new Date(),
+    }
+  }).catch(() => {});
 }
 
 async function getStorageStats(): Promise<{
-  totalBytes: bigint;
+  totalBytes: number;
   recordingCount: number;
   completedCount: number;
-  averageSizeBytes: bigint;
+  averageSizeBytes: number;
 }> {
   const records = await db.recordedMedia.findMany({
     where: { status: { in: ['completed', 'recording'] } },
     select: { fileSize: true },
   });
 
-  let totalBytes = BigInt(0);
+  let totalBytes = 0;
   let completedCount = 0;
 
   for (const record of records) {
-    if (record.fileSize && record.fileSize > BigInt(0)) {
-      totalBytes += record.fileSize;
+    if (record.fileSize && record.fileSize > 0) {
+      totalBytes += Number(record.fileSize);
       completedCount++;
     }
   }
@@ -839,7 +1174,7 @@ async function getStorageStats(): Promise<{
     totalBytes,
     recordingCount: records.length,
     completedCount,
-    averageSizeBytes: completedCount > 0 ? totalBytes / BigInt(completedCount) : BigInt(0),
+    averageSizeBytes: completedCount > 0 ? Math.round(totalBytes / completedCount) : 0,
   };
 }
 
@@ -871,5 +1206,6 @@ export function stopRecorderWorker() {
   activeProcesses.clear();
   activeChannelProcesses.clear();
   activeRecordingChannelIds.clear();
+  remuxingSchedules.clear();
   console.log('[Recorder Worker] Stopped.');
 }
